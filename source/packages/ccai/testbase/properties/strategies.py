@@ -24,7 +24,12 @@ from typing import Any, Callable, Dict, Iterator, Optional, Sequence, Tuple, Uni
 import functools
 import random
 import re
-import re._parser as _regex_parser
+try:
+    # Python 3.11+ moved the regular expression parser to re._parser
+    import re._parser as _regex_parser
+except ImportError:
+    # Python 3.10 (requires-python is >=3.10) still has it as sre_parse
+    import sre_parse as _regex_parser
 import string
 import unicodedata
 

@@ -581,8 +581,10 @@ class DiagnosticCompression:
             raise FileNotFoundError(f"Compressed file not found: {compressed_path}")
 
         # Detect format from extension
+        # Longest extension first, so '.tar.gz' is not taken for a plain '.gz' file.
         format = None
-        for fmt, ext in cls._EXTENSIONS.items():
+        extensions_longest_first = sorted(cls._EXTENSIONS.items(), key=lambda item: len(item[1]), reverse=True)
+        for fmt, ext in extensions_longest_first:
             if ext and compressed_path.endswith(ext):
                 format = fmt
                 break
@@ -627,7 +629,19 @@ class DiagnosticCompression:
                             if not cls._is_within_directory(output_path, link_target):
                                 link_err_msg = f"Refusing to extract unsafe archive link outside the target directory: {member.name} -> {member.linkname}"
                                 raise ValueError(link_err_msg)
-                    tf.extractall(output_path)
+                    # The check above cannot see through links created by earlier members (a
+                    # chain such as 'a' -> '.', 'a/b' -> '..').  The 'data' extraction filter
+                    # resolves every member against what is already on disk and refuses
+                    # anything that lands outside output_path.  Without the filter (older
+                    # interpreters) link members are refused outright.
+                    if hasattr(tarfile, "data_filter"):
+                        tf.extractall(output_path, filter="data")
+                    else:
+                        for member in tar_members:
+                            if member.issym() or member.islnk():
+                                link_err_msg = f"Refusing to extract archive link member without the tarfile 'data' filter: {member.name}"
+                                raise ValueError(link_err_msg)
+                        tf.extractall(output_path)
 
             if not keep_compressed:
                 os.remove(compressed_path)

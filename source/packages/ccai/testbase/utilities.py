@@ -147,6 +147,19 @@ def collect_python_modules_for_tests(search_dir: str, root: str, platforms_cache
 
     return pyfiles
 
+def _path_matches_component_prefix(path_leaf: str, prefix: str) -> bool:
+    """
+        Indicates if a '/' separated path is equal to a prefix or below it, comparing whole path
+        components, or matches the prefix as a glob expression.
+
+        :param path_leaf: A '/' separated path such as ``vtb/tests/unit/sub``.
+        :param prefix: A '/' separated prefix such as ``vtb/tests/unit``.
+
+        :returns: ``True`` if the path is selected by the prefix.
+    """
+    rtnval = path_leaf == prefix or path_leaf.startswith(prefix + "/") or fnmatch.fnmatch(path_leaf, prefix)
+    return rtnval
+
 def find_included_modules_under_root(root: str, package: Union[str, None], module: str, excluded_path_prefixes: list = []):
     """
         Walks through a directory tree starting at a root directory and finds all of the files that corresponded to
@@ -205,15 +218,18 @@ def find_included_modules_under_root(root: str, package: Union[str, None], modul
             dirleaf = root_pkg + "/" + dirpath[len(root):].lstrip(os.sep).replace(os.sep, "/")
             dirleaf = dirleaf.rstrip("/")
 
-            if dirleaf.startswith(fullpathpfx) or fnmatch.fnmatch(dirleaf, fullpathpfx):
+            # Names are matched on whole path components: 'pkg.unit' selects the 'unit' package
+            # and everything below it, but not 'unit2' or 'unit_old'.  Glob characters in an
+            # expression are matched with fnmatch.
+            if _path_matches_component_prefix(dirleaf, fullpathpfx):
                 collected_modules = collect_python_modules_for_tests(dirpath, root, platforms_cache)
                 for cm in collected_modules:
                     included_file_candidates.add(cm)
-            elif dirleaf.startswith(pkgpathpfx) or fnmatch.fnmatch(dirleaf, pkgpathpfx):
+            elif dirleaf == pkgpathpfx or fnmatch.fnmatch(dirleaf, pkgpathpfx):
                 for fname in filenames:
                     fbase, fext = os.path.splitext(fname)
                     if fext == ".py" and fbase not in ("__init__", "__platforms__") and \
-                        (fbase.startswith(module) or fnmatch.fnmatch(fbase, module)):
+                        (fbase == module or fnmatch.fnmatch(fbase, module)):
                         ffull = os.path.join(dirpath, fname)
                         included_file_candidates.add(ffull)
 
@@ -223,11 +239,23 @@ def find_included_modules_under_root(root: str, package: Union[str, None], modul
     while len(included_file_candidates) > 0:
         candidate_file: str = included_file_candidates.pop()
 
+        # The dotted name of the candidate as a root relative path ('vtb/tests/sel/slow/test_s'),
+        # exclude expressions such as 'vtb.tests.sel.slow' are given relative to the test root
+        # parent, while an absolute exclude prefix is compared with the full file path.
+        candidate_base, _ = os.path.splitext(candidate_file)
+        candidate_leaf = root_pkg + "/" + candidate_base[len(root):].lstrip(os.sep).replace(os.sep, "/")
+
         keep_file = True
         for expfx in excluded_path_prefixes:
-            if candidate_file.startswith(expfx):
-                keep_file = False
-                break
+            if os.path.isabs(expfx):
+                if candidate_file.startswith(expfx):
+                    keep_file = False
+                    break
+            else:
+                relative_prefix = expfx.replace(os.sep, "/").rstrip("/")
+                if _path_matches_component_prefix(candidate_leaf, relative_prefix):
+                    keep_file = False
+                    break
 
         if keep_file:
             included_files.append(candidate_file)

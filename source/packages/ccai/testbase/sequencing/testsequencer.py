@@ -27,6 +27,7 @@ from io import TextIOWrapper
 from types import TracebackType
 
 from ccai.errors.exceptions import SemanticError
+from ccai.errors.xtraceback import TracebackDetail
 
 from ccai.xmodules.xlogging.enhancedloggers import getEnhancedLogger
 from ccai.xmodules.ximport import import_file
@@ -72,6 +73,11 @@ constraints_catalog = ConstraintsCatalog()
 
 logger = getEnhancedLogger()
 
+
+IMPORT_ERROR_RESULT_SUFFIX = "<import-error>"
+"""
+    Suffix of the name of the ERRORED result recorded for a test module that failed to import.
+"""
 
 CONSTRAINT_IMPORT_INSERTION_POINT = "# ------- INSERT CONSTRAINT IMPORTS HERE -------"
 
@@ -256,6 +262,7 @@ class TestSequencer:
         self._recorder = None
         self._root_result = None
         self._scope_stack = []
+        self._active_test_scope = None
         self._job_seed = job_seed
 
         self._output_context = output_context if output_context is not None else SimpleOutputContext()
@@ -280,6 +287,20 @@ class TestSequencer:
             Provides 'with' statement scope semantics for the :class:`TestSequencer`
         """
         return False
+
+    @property
+    def active_test_scope(self) -> Optional[SequencerTestScope]:
+        """
+            The :class:`SequencerTestScope` of the test that is currently running, or ``None``
+            between tests.  The test scope sets it when it is entered and restores the previous
+            value when it exits.
+        """
+        return self._active_test_scope
+
+    @active_test_scope.setter
+    def active_test_scope(self, test_scope: Optional[SequencerTestScope]):
+        self._active_test_scope = test_scope
+        return
 
     @property
     def import_errors(self):
@@ -399,13 +420,17 @@ class TestSequencer:
                 package_dict[pname] = nxtmod.__file__
 
         startup_dict = collections.OrderedDict([
-            ("command", " ".join(sys.argv)),
+            ("command", " ".join(environment.mask_command_line(sys.argv))),
             ("environment", environment_dict),
             ("packages", package_dict)
         ])
 
+        # The results folder is archived and served, so the file is created readable by the
+        # owner only (the mode is ignored on Windows).
         startup_full = os.path.join(results_dir, "startup-configuration.json")
-        with open(startup_full, 'w') as suf:
+        startup_fd = os.open(startup_full, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.chmod(startup_full, 0o600)
+        with os.fdopen(startup_fd, 'w') as suf:
             json.dump(startup_dict, suf, indent=True)
 
         integ_type: IntegrationCoupling
@@ -544,19 +569,12 @@ class TestSequencer:
 
     def create_password_masked_environment(self) -> OrderedDict[str, str]:
         """
-            Creates copy of the environment for writing to a file with the passwords masked.
+            Creates copy of the environment for writing to a file with the secrets masked: the
+            value of every variable whose name looks like it holds a secret (password, token,
+            key, credential, ...) and every password embedded in a URL are replaced by
+            ``(hidden)``.  See :func:`ccai.testbase.environment.create_masked_environment`.
         """
-        environment_dict = collections.OrderedDict()
-
-        env_keys = [k for k in os.environ.keys()]
-        env_keys.sort()
-        for ek in env_keys:
-            environment_dict[ek] = os.environ[ek]
-
-        for key in environment_dict.keys():
-            if key.find("PASSWORD") > -1:
-                environment_dict[key] = "(hidden)"
-        
+        environment_dict = environment.create_masked_environment(os.environ)
         return environment_dict
 
     def create_tasking_group(self, scope_id: str, name: str, parent_inst: str) -> TaskingGroup:
@@ -1038,11 +1056,14 @@ class TestSequencer:
         self._testtree = collector.test_tree
         self._references = collector.references
 
+        # Import errors are kept even when no test was collected, a run whose every included
+        # module failed to import must still report which modules they were.
+        self._import_errors = collector.import_errors
+
         testcount = len(self._references)
         if testcount > 0:
             if include_integrations:
                 self._integrations, self._configurations = collector.collect_integrations_and_configurations()
-            self._import_errors = collector.import_errors
 
         return testcount
 
@@ -1354,6 +1375,10 @@ class TestSequencer:
             errmsg = "The 'execute_tests' method should not be called without first generating the test sequence document."
             raise SemanticError(errmsg) from None
 
+        # A test module that failed to import is an error of the run: its tests silently
+        # vanish from the run otherwise.  Record one ERRORED result per module.
+        self._record_import_error_results(runid, recorder)
+
         # Import the test sequence document
         sequence_mod = import_file("sequence_document", self._sequence_document)
         sequence_mod.session(self)
@@ -1414,10 +1439,9 @@ class TestSequencer:
                 - :class:`SequencerTestScope`: The test scope class
         """
 
-        test_scope = None
-        for next_scope in self._scope_stack:
-            if isinstance(next_scope, SequencerTestScope):
-                test_scope = next_scope
+        # The scope stack only holds (scope_name, scope_id) tuples, the test scope object
+        # itself is tracked by the scope when it is entered.
+        test_scope = self._active_test_scope
 
         return test_scope
 
@@ -1700,6 +1724,9 @@ class TestSequencer:
         # ============================================================================
         constraint_imports = set()  # Constraint class imports (e.g., from package import MyConstraint)
         factory_imports = set()     # Parameter factory imports (e.g., from package import create_resource)
+
+        # Names the factories are called by in this document (see _factory_import_and_call_name)
+        self._factory_call_names = {}
 
         # ============================================================================
         # PASS 1: GENERATE CODE TO TEMPORARY FILE
@@ -2156,6 +2183,42 @@ class TestSequencer:
         self._scope_stack.append((scope_name, scope_id))
         return
 
+    def _factory_import_and_call_name(self, module_name: str, function_name: str) -> Tuple[str, str]:
+        """
+            Resolves the import statement and the name a factory is called by in the generated
+            sequence document.
+
+            The factory imports of all scopes share the namespace of the generated document, so
+            two different factories with the same function name (``create_thing`` in two test
+            modules) would shadow each other.  The first module to use a name keeps it; a factory
+            of the same name from another module is imported under an alias derived from its
+            module name.
+
+            :param module_name: The module the factory function is defined in.
+            :param function_name: The name of the factory function.
+
+            :returns: A tuple of ``(import_statement, call_name)``.
+        """
+        claimed_names = getattr(self, "_factory_call_names", None)
+        if claimed_names is None:
+            claimed_names = {}
+            self._factory_call_names = claimed_names
+
+        call_name = function_name
+        claimed_by = claimed_names.get(function_name)
+        if claimed_by is None:
+            claimed_names[function_name] = module_name
+        elif claimed_by != module_name:
+            call_name = "{}__{}".format(function_name, module_name.replace(".", "_"))
+
+        if call_name == function_name:
+            import_statement = "from {} import {}".format(module_name, function_name)
+        else:
+            import_statement = "from {} import {} as {}".format(module_name, function_name, call_name)
+
+        rtnval = (import_statement, call_name)
+        return rtnval
+
     def _generate_session_method(self, outf: TextIOWrapper, root_node: TestGroup, factory_imports: set,
                                  constraint_imports: set, indent_space: str):
         """
@@ -2269,9 +2332,12 @@ class TestSequencer:
         # We skip 'implied' parameters (like 'sequencer') which are provided by
         # the framework rather than created by factory functions.
         # --------------------------------------------------------------------
-        for _, porigin in this_parameter_originations.items():
+        session_call_names = {}
+        for pname, porigin in this_parameter_originations.items():
             if not porigin.implied:
-                method_lines.append('{}from {} import {}'.format(current_indent, porigin.source_module_name, porigin.source_function.__name__))
+                import_statement, call_name = self._factory_import_and_call_name(porigin.source_module_name, porigin.source_function.__name__)
+                session_call_names[pname] = call_name
+                method_lines.append('{}{}'.format(current_indent, import_statement))
         method_lines.append('')
 
         # Initialize the list of arguments that will be passed to child scope functions.
@@ -2295,8 +2361,18 @@ class TestSequencer:
         # --------------------------------------------------------------------
         for pname, porigin in this_parameter_originations.items():
             if not porigin.implied:
+                # If the factory accepts 'constraints' and the origination declared some, look
+                # them up from the catalog and pass them, the same way module scopes do.
+                sp_constraints = None
+                constraints_key = porigin.constraints_key
+                if 'constraints' in porigin.source_signature.parameters and constraints_key is not None:
+                    sp_constraints = constraints_catalog.lookup_constraints(constraints_key)
+                    if sp_constraints is None:
+                        raise RuntimeError(f"Constraint required but not found for contraints_key={constraints_key}")
+                    method_lines.append('{}constraints=constraints_catalog.lookup_constraints({})'.format(current_indent, repr(constraints_key)))
+
                 # Generate the factory function call (may include constraints)
-                source_func_call = porigin.generate_call()
+                source_func_call = porigin.generate_call(constraints=sp_constraints, call_name=session_call_names[pname])
                 
                 # Create the for loop that iterates over factory results
                 method_lines.append('{}for {} in {}:'.format(current_indent, pname, source_func_call))
@@ -2471,8 +2547,11 @@ class TestSequencer:
         # Import format: "from {source_module_name} import {source_function_name}"
         # Example: "from mypackage.factories import create_database_connection"
         # --------------------------------------------------------------------
-        for _, porigin in resource_parameter_originations.items():
-            factory_imports.add('from {} import {}'.format(porigin.source_module_name, porigin.source_function.__name__))
+        module_call_names = {}
+        for pname, porigin in resource_parameter_originations.items():
+            import_statement, call_name = self._factory_import_and_call_name(porigin.source_module_name, porigin.source_function.__name__)
+            module_call_names[pname] = call_name
+            factory_imports.add(import_statement)
 
         # --------------------------------------------------------------------
         # MODULE-SCOPED PARAMETER LOOP GENERATION
@@ -2523,7 +2602,7 @@ class TestSequencer:
                     sp_parameter_names.remove('constraints')
 
             # Generate the factory function call (may include constraints)
-            source_func_call = porigin.generate_call(constraints=sp_constraints)
+            source_func_call = porigin.generate_call(constraints=sp_constraints, call_name=module_call_names[pname])
             
             # Create the for loop that iterates over factory results
             method_lines.append('{}for {} in {}:'.format(current_indent, pname, source_func_call))
@@ -2622,11 +2701,14 @@ class TestSequencer:
                     param_name: str
                     param_obj: ResourceOrigin
 
+                    test_local_call_names = {}
                     for param_name, param_obj in test_local_args:
                         fmodname = param_obj.source_module_name
                         ffuncname = param_obj.source_function_name
                         # Add to factory_imports set for insertion at the top of the document
-                        factory_imports.add("from {} import {}".format(fmodname, ffuncname))
+                        import_statement, call_name = self._factory_import_and_call_name(fmodname, ffuncname)
+                        test_local_call_names[param_name] = call_name
+                        factory_imports.add(import_statement)
 
                     method_lines.append('')
 
@@ -2638,7 +2720,7 @@ class TestSequencer:
                     # for each test execution.
                     # ------------------------------------------------------------
                     for param_name, param_obj in test_local_args:
-                        ffuncname = param_obj.source_function_name
+                        ffuncname = test_local_call_names[param_name]
                         ffuncsig = param_obj.source_signature
                         ffuncargs = [pn for pn in ffuncsig.parameters]
 
@@ -2762,7 +2844,8 @@ class TestSequencer:
                     # Create each validator instance from its factory function
                     for vorigin in validator_originations:
                         # Add validator factory import to the imports set
-                        factory_imports.add("from {} import {}".format(vorigin.source_module_name, vorigin.source_function_name))
+                        val_import_statement, val_call_name = self._factory_import_and_call_name(vorigin.source_module_name, vorigin.source_function_name)
+                        factory_imports.add(val_import_statement)
 
                         # Handle constraints for validator factories (same pattern as parameter factories)
                         val_parameter_names = [pn for pn in vorigin.source_signature.parameters.keys()]
@@ -2779,7 +2862,7 @@ class TestSequencer:
                                 val_parameter_names.remove('constraints')
                         
                         # Generate validator construction: validator = create_validator(...)
-                        method_lines.append("{}{}{} = {}".format(current_indent, val_indent, vorigin.identifier, vorigin.generate_call(constraints=val_constraints)))
+                        method_lines.append("{}{}{} = {}".format(current_indent, val_indent, vorigin.identifier, vorigin.generate_call(constraints=val_constraints, call_name=val_call_name)))
                         
                         # VALIDATOR LIFECYCLE - PHASE 2: ATTACHMENT
                         # Attach the validator to the test scope so it can:
@@ -2925,6 +3008,38 @@ class TestSequencer:
         outf.write(method_content)
 
         return scopes_called
+
+    def _record_import_error_results(self, parent_id: str, recorder: ResultRecorder):
+        """
+            Records an ERRORED result for every test module that failed to import during
+            discovery, so that the run does not pass while tests are missing from it.  The full
+            import tracebacks are written to ``import_errors.jsos`` by :meth:`record_import_errors`.
+
+            :param parent_id: The instance id of the root job container.
+            :param recorder: The recorder the results are written to.
+        """
+        modname: str
+        filename: str
+        errmsg: str
+
+        for modname, filename, errmsg in self._import_errors.values():
+            errmsg_lines = errmsg.strip().splitlines()
+            reason = errmsg_lines[-1] if len(errmsg_lines) > 0 else "(no detail)"
+
+            tb_detail = TracebackDetail(
+                extype="ImportError",
+                exargs=["Test module {} ({}) failed to import: {}".format(modname, filename, reason)],
+                traces=[]
+            )
+
+            result_id = str(uuid.uuid4())
+            result_name = "{}#{}".format(modname, IMPORT_ERROR_RESULT_SUFFIX)
+            result = self.create_test_result_node(result_id, result_name, [], collections.OrderedDict(), parent_inst=parent_id)
+            result.add_error(tb_detail)
+            result.finalize()
+            recorder.record(result)
+
+        return
 
     def record_import_errors(self, outputfilename: str):
         """

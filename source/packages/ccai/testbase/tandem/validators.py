@@ -21,7 +21,7 @@ import uuid
 from ccai.errors.exceptions import AbstractMethodError, SemanticError
 from ccai.errors.xtraceback import create_traceback_detail, format_traceback_detail
 
-from ccai.waiting import wait_for_it, TimeoutContext
+from ccai.waiting import TimeoutContext
 
 from ccai.xmodules.xlogging.enhancedloggers import getEnhancedLogger
 
@@ -201,6 +201,10 @@ class LoopingValidator(Validator):
         sgate = threading.Event()
         sgate.clear()
 
+        # Running is set before the thread starts so a 'finalize' that follows at once is
+        # not overwritten by the worker.
+        self._state = LoopingValidatorState.Running
+
         self._thread = threading.Thread(target=self._thread_entry, args=(sgate,) ,daemon=True)
         self._thread.start()
 
@@ -219,25 +223,34 @@ class LoopingValidator(Validator):
         # looping
         self._state = LoopingValidatorState.Shutdown
 
-        # We have to wait for the thread that is shutting down to exit
-        # and mark the state as 'Finised' before we can call finalize
-        self.wait()
-
-        super().finalize()
+        # We have to wait for the worker thread to exit before we can validate.  If it does
+        # not exit in time the TimeoutError propagates, but the result is still finalized and
+        # recorded first.
+        try:
+            self.wait()
+        finally:
+            super().finalize()
 
         return
 
     def wait(self):
+        """
+            Waits for the worker thread to exit, at most ``shutdown_timeout`` seconds.
 
-        wait_for_it(self._wait_for_shutdown, what_for="LoopingValidator Shutdown", timeout=self._shutdown_timeout, interval=self._shutdown_interval)
+            :raises TimeoutError: If the worker thread is still running after the timeout.
+        """
+        if self._thread is not None:
+            self._thread.join(timeout=self._shutdown_timeout)
+
+            if self._thread.is_alive():
+                errmsg = "Timeout waiting for LoopingValidator Shutdown after {} seconds.".format(self._shutdown_timeout)
+                raise TimeoutError(errmsg)
 
         return
 
     def _thread_entry(self, sgate: threading.Event):
 
         sgate.set()
-
-        self._state = LoopingValidatorState.Running
 
         while self._state == LoopingValidatorState.Running:
             more_work = self.do_work()
@@ -247,7 +260,11 @@ class LoopingValidator(Validator):
             if self._loop_delay > 0:
                 time.sleep(self._loop_delay)
 
-        self._state = LoopingValidatorState.Finished
+        # A requested shutdown stays visible as 'Shutdown'; a worker that ran out of work
+        # on its own is 'Finished'.
+        with self._lock:
+            if self._state == LoopingValidatorState.Running:
+                self._state = LoopingValidatorState.Finished
 
         return
 

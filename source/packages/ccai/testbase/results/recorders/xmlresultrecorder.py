@@ -13,6 +13,7 @@ __credits__ = []
 
 from typing import Any, Optional
 
+import re
 import xml.etree.ElementTree as ET
 from xml.dom import minidom
 
@@ -56,11 +57,11 @@ def _dict_to_xml_element(data: dict, tag_name: str) -> ET.Element:
     element = ET.Element(tag_name)
     
     for key, value in data.items():
-        child = ET.SubElement(element, str(key))
+        child = _keyed_sub_element(element, key)
         if isinstance(value, dict):
             # Recursively convert nested dictionaries
             for sub_key, sub_value in value.items():
-                sub_child = ET.SubElement(child, str(sub_key))
+                sub_child = _keyed_sub_element(child, sub_key)
                 sub_child.text = _value_to_str(sub_value)
         elif isinstance(value, list):
             # Convert lists to repeated elements
@@ -77,6 +78,50 @@ def _dict_to_xml_element(data: dict, tag_name: str) -> ET.Element:
     return element
 
 
+XML_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
+"""
+    Keys that match this pattern are written as element names.  Other keys (pivot names that
+    start with a digit, contain spaces, ...) are not valid XML names.
+"""
+
+XML_INVALID_CHARACTERS_PATTERN = re.compile("[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\U00010000-\U0010FFFF]")
+"""
+    Characters that XML 1.0 does not allow in a document, even escaped (control characters
+    such as ESC from terminal color codes).
+"""
+
+
+def _keyed_sub_element(parent: ET.Element, key: Any) -> ET.Element:
+    """
+        Creates the child element for a dictionary key.  A key that is a valid XML name is used
+        as the element name; any other key is written as ``<entry key="...">`` so that data
+        such as a pivot named ``3f2a`` does not produce a document that cannot be parsed.
+
+        :param parent: The element the child is added to.
+        :param key: The dictionary key.
+
+        :returns: The child element.
+    """
+    key_str = str(key)
+    if XML_NAME_PATTERN.match(key_str) and not key_str.lower().startswith("xml"):
+        child = ET.SubElement(parent, key_str)
+    else:
+        child = ET.SubElement(parent, "entry", {"key": _sanitize_xml_text(key_str)})
+    return child
+
+
+def _sanitize_xml_text(text: str) -> str:
+    """
+        Replaces each character XML 1.0 cannot represent with a ``\\xNN`` escape.
+
+        :param text: The text to sanitize.
+
+        :returns: Text that can be written to an XML document.
+    """
+    rtnval = XML_INVALID_CHARACTERS_PATTERN.sub(lambda mobj: "\\x{:02x}".format(ord(mobj.group(0))), text)
+    return rtnval
+
+
 def _value_to_str(value: Any) -> str:
     """
         Converts a value to a string representation for XML.
@@ -91,7 +136,7 @@ def _value_to_str(value: Any) -> str:
     elif isinstance(value, bool):
         return str(value).lower()
     else:
-        return str(value)
+        return _sanitize_xml_text(str(value))
 
 
 def _prettify_xml(element: ET.Element) -> str:

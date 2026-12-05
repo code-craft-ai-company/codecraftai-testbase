@@ -3211,6 +3211,13 @@ class PatchType(str, enum.Enum):
     Instance = "Instance"
 
 
+PATCH_TARGET_NOT_LOCAL = object()
+"""
+    Marks a patch target that the owner did not hold in its own ``__dict__`` when the patch
+    was activated, so deactivation removes the attribute instead of pinning a copy.
+"""
+
+
 class Patch:
     """
         Manages the lifecycle of patching an attribute with a mock object.
@@ -3293,6 +3300,12 @@ class Patch:
         self._mock = None
         self._recursive = recursive
         self._strict_attrs = strict_attrs
+
+        # What the owner itself held under the target name when the patch was activated: the
+        # raw object from its __dict__ (a staticmethod/classmethod object, not the function it
+        # resolves to), or PATCH_TARGET_NOT_LOCAL when the attribute was inherited or came from
+        # the class of an instance.  None until activate() captured it.
+        self._original_local = None
 
         return
 
@@ -3392,6 +3405,10 @@ class Patch:
         if isinstance(target, Mock) and hasattr(target, '_mock_context') and isinstance(target._mock_context, MockContext):
             raise ValueError(f"Cannot patch '{self._target_name}' because it is already a Mock object from this framework.")
 
+        owner_dict = getattr(self._owner, "__dict__", None)
+        if owner_dict is not None:
+            self._original_local = (owner_dict.get(self._target_name, PATCH_TARGET_NOT_LOCAL),)
+
         setattr(self._owner, self._target_name, mock)
 
         return self._mock
@@ -3412,9 +3429,20 @@ class Patch:
         """
 
         if self._mock is not None:
-            target = self._mock.mock_context().reference
-            # Restore the original attribute, even if it was None
-            setattr(self._owner, self._target_name, target)
+            if self._original_local is not None:
+                # Put back exactly what the owner held (unittest.mock semantics): the raw
+                # staticmethod/classmethod descriptor, or nothing when the attribute was
+                # inherited, so the class or instance does not keep a pinned copy.
+                original_local = self._original_local[0]
+                if original_local is PATCH_TARGET_NOT_LOCAL:
+                    if self._target_name in self._owner.__dict__:
+                        delattr(self._owner, self._target_name)
+                else:
+                    setattr(self._owner, self._target_name, original_local)
+            else:
+                target = self._mock.mock_context().reference
+                # Restore the original attribute, even if it was None
+                setattr(self._owner, self._target_name, target)
 
         return
 

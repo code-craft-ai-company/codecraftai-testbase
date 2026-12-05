@@ -82,10 +82,8 @@ def command_testbase_testing_jobs_run(root: Optional[str], job: str, output: Opt
         test_root_parent = os.path.dirname(test_root)
         prepend_python_path(test_root_parent)
 
-        # We perform activation a little later in the testrunner.py file so we can
-        # handle exceptions in the context of testrunner_main function
-        from ccai.thisapp.activation import activate_profile_console
-        activate_profile_console()
+        # The root 'testbase' command has already activated the console profile; activating
+        # a second profile here raises.
 
         from ccai.runtime.optionoverrides import AM_RUNTIME_OPTION_OVERRIDES
 
@@ -131,12 +129,12 @@ def command_testbase_testing_jobs_run(root: Optional[str], job: str, output: Opt
         tpmod.logger = logger
 
         from ccai.thisapp.wellknown import ConfiguredSuperFactorySingleton
-        from ccai.testbase.factoryprotocols import TestBaseExtensionProtocol
+        from ccai.testbase.factoryprotocols import TestBaseFactoryProtocol
 
         # At this point in the code, we either lookup an existing test job or we create a test job
         # from the includes, excludes or test_module
         sfactory = ConfiguredSuperFactorySingleton()
-        TestJobType = sfactory.get_override_types_by_order(TestBaseExtensionProtocol.get_testbase_default_job_type)
+        TestJobType = sfactory.get_override_types_by_order(TestBaseFactoryProtocol.get_testbase_default_job_type)
 
         if job is not None:
             job_parts = job.split("@")

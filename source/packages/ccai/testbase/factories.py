@@ -35,6 +35,7 @@ __credits__ = []
 import logging
 import pathlib
 import shutil
+import sys
 import tempfile
 
 from collections.abc import Generator
@@ -94,8 +95,14 @@ def create_temporary_directory(
         yield directory
     finally:
         if keep is False:
-            shutil.rmtree(directory, ignore_errors=False,
-                          onexc=_ignore_missing)
+            if sys.version_info >= (3, 12):
+                shutil.rmtree(directory, ignore_errors=False,
+                              onexc=_ignore_missing)
+            else:
+                # 'onexc' arrived in Python 3.12; older interpreters pass an exc_info tuple
+                # to 'onerror'.
+                shutil.rmtree(directory, ignore_errors=False,
+                              onerror=_ignore_missing_exc_info)
 
     return
 
@@ -116,6 +123,23 @@ def _ignore_missing(function: Any, path: str, excinfo: BaseException) -> None:
         return
 
     raise excinfo
+
+
+def _ignore_missing_exc_info(function: Any, path: str, exc_info: Tuple[Any, BaseException, Any]) -> None:
+    """
+        The ``onerror`` form of :func:`_ignore_missing` for Python before 3.12.
+
+        :param function: The failing operation.
+        :param path: The path it was applied to.
+        :param exc_info: The ``sys.exc_info()`` tuple of the raised exception.
+
+        :returns: ``None``
+
+        :raises: The original exception, unless it was a missing path.
+    """
+    _ignore_missing(function, path, exc_info[1])
+
+    return
 
 
 class LogCapture:

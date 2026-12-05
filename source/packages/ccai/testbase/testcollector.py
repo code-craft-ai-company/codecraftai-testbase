@@ -15,6 +15,7 @@ __credits__ = []
 from typing import Dict, List, Sequence, Tuple
 from types import ModuleType
 
+import fnmatch
 import os
 
 from ccai.errors.exceptions import SemanticError, UnknownParameterError
@@ -200,6 +201,11 @@ class TestCollector:
             :returns: ``None``
         """
         
+        # Apply the test level exclusions ('pkg.module@#test_name' style expressions), the
+        # package and module exclusions were already applied to the files collected.
+        if len(self._excluded_specifically) > 0:
+            self._apply_specific_exclusions()
+
         testref_key_list = [k for k in self._test_references.keys()]
 
         temp_tree = TestGroup("<session>")
@@ -227,4 +233,35 @@ class TestCollector:
         for _, trval in self._test_references.items():
             self._test_tree.add_descendent(trval)
 
+        return
+
+    def _apply_specific_exclusions(self):
+        """
+            Removes the collected test references selected by the test level exclude expressions
+            (expressions with an ``@``, for example ``pkg.module@#test_name``).  The module and the
+            test name of an expression are matched exactly unless they contain glob characters.  An
+            expression without a test name excludes every test of the module.
+        """
+        exclusion_filters = []
+        for exexp in self._excluded_specifically:
+            ex_package, ex_module, _, ex_testname = parse_test_include_expression(exexp, None, self._method_prefix)
+            ex_module_name = ex_module if ex_package is None else "{}.{}".format(ex_package, ex_module)
+            exclusion_filters.append((ex_module_name, ex_testname))
+
+        kept_references = {}
+        for tref_key, tref_obj in self._test_references.items():
+            excluded = False
+            for ex_module_name, ex_testname in exclusion_filters:
+                module_matches = tref_obj.module_name == ex_module_name or fnmatch.fnmatch(tref_obj.module_name, ex_module_name)
+                name_matches = ex_testname is None or tref_obj.base_name == ex_testname or fnmatch.fnmatch(tref_obj.base_name, ex_testname)
+                if module_matches and name_matches:
+                    excluded = True
+                    break
+
+            if excluded:
+                self._excluded_tests.append(tref_key)
+            else:
+                kept_references[tref_key] = tref_obj
+
+        self._test_references = kept_references
         return

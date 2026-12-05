@@ -119,7 +119,7 @@ def parameter(source: Callable, *, identifier: str, constraints: Optional[Dict[s
         assigned_scope = "{}#{}".format(subscriber.__module__, subscriber.__name__)
 
         # Create and register the ResourceOrigin with the injection registry
-        param_origin = ResourceOrigin(assigned_scope, identifier, life_span, source_info, constraints)
+        param_origin = ResourceOrigin(assigned_scope, identifier, life_span, source_info, constraints=constraints)
         injection_registry.register_resource_origin(identifier, param_origin)
 
         return subscriber

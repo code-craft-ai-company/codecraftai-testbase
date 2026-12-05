@@ -210,7 +210,7 @@ def parameter(source_func: Callable, *, identifier: str, life_span: ResourceLife
     # Create the ResourceOrigin and register it with the injection registry
     # =========================================================================
 
-    param_origin = ResourceOrigin(assigned_scope, identifier, life_span, source_info, constraints)
+    param_origin = ResourceOrigin(assigned_scope, identifier, life_span, source_info, constraints=constraints)
     injection_registry.register_resource_origin(identifier, param_origin)
 
     return decorator

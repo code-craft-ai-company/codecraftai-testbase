@@ -832,5 +832,62 @@ class JsonResultRecorderWriteConsolidatedResultsTests(unittest.TestCase):
         self.assertTrue(os.path.exists(catalog_file))
 
 
+class JsonResultRecorderMythosTests(unittest.TestCase):
+    """
+        MYT-507: a task that reports completion without an earlier progress report does not
+        raise.  MYT-819: consolidate_results() builds the result tree from the stream file.
+    """
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def _render_info(self):
+        return RenderInfo(title="t", summary_filename=os.path.join(self.temp_dir, "summary.json"), summary_template=None,
+                          stream_results_filename=os.path.join(self.temp_dir, "stream.jsos"),
+                          consolidated_results_filename=os.path.join(self.temp_dir, "results.json"),
+                          static_resource_source=None, static_resource_destination=None)
+
+    def test_completed_progress_without_prior_report(self):
+        import types
+        import uuid
+
+        from ccai.testbase.results.model.progresscode import ProgressCode
+
+        rec = JsonResultRecorder(runid=str(uuid.uuid4()), start=datetime.now(), render_info=self._render_info())
+        rec.post_task_progress([types.SimpleNamespace(id="task-1", status=ProgressCode.Completed, as_dict=lambda: {})])
+
+    def test_consolidate_results_builds_tree(self):
+        import uuid
+
+        from ccai.testbase.results.model.jobcontainer import JobContainer
+        from ccai.testbase.results.model.testcontainer import TestContainer
+
+        rec = JsonResultRecorder(runid=str(uuid.uuid4()), start=datetime.now(), render_info=self._render_info())
+        with rec:
+            job = JobContainer("job-1", "job")
+            rec.record(job)
+            container = TestContainer("cont-1", "pkg.mod", "job-1")
+            rec.record(container)
+            tr = TestResult("test-1", "pkg.mod#test_x", "cont-1", [], {})
+            rec.preview(tr)
+            tr.mark_passed()
+            tr.finalize()
+            rec.record(tr)
+
+        rec.consolidate_results()
+
+        with open(os.path.join(self.temp_dir, "results.json")) as f:
+            tree = json.load(f)
+
+        self.assertEqual(tree["instance"], "job-1")
+        self.assertEqual(len(tree["items"]), 1)
+        tests = tree["items"][0]["items"]
+        self.assertEqual(len(tests), 1, "the preview and the final record of one test produced two entries")
+        self.assertEqual(tests[0]["result"], "PASSED")
+
+
 if __name__ == "__main__":
     unittest.main()

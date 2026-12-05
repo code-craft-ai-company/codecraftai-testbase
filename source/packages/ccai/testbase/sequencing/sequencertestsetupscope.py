@@ -23,7 +23,7 @@ from ccai.errors.exceptions import SkipError
 from ccai.xmodules.xlogging.enhancedloggers import getEnhancedLogger
 
 from ccai.testbase.results.recorders.resultrecorder import ResultRecorder
-from ccai.testbase.sequencing.sequencerscopebase import SequencerScopeBase
+from ccai.testbase.sequencing.sequencerscopebase import SequencerScopeBase, is_run_ending_exception
 
 logger = getEnhancedLogger()
 
@@ -62,6 +62,20 @@ class SequencerTestSetupScope(SequencerScopeBase):
 
             if issubclass(ex_type, SkipError):
                 self._mark_test_as_skip(self._test_scope_node, self._scope_id, ex_inst.reason, ex_inst.bug)
+            elif is_run_ending_exception(ex_type):
+                # The exception ends the run.  If it came out of the test scope, the test
+                # result has already been recorded; otherwise it came from a test-local
+                # resource factory and the test is recorded as errored with it as the reason.
+                tb_detail = create_traceback_detail(ex_inst)
+                if not self._test_scope_node.finalized:
+                    self._mark_test_as_error(self._test_scope_node,  self._scope_id, tb_detail)
+
+                errmsg_lines = [
+                    "Run ended by {} in scope='{}'".format(ex_type.__name__, self._scope_name)
+                ]
+                errmsg_lines.extend(format_traceback_detail(tb_detail))
+                errmsg = os.linesep.join(errmsg_lines)
+                logger.error(errmsg)
             else:
                 tb_detail = create_traceback_detail(ex_inst)
                 self._mark_test_as_error(self._test_scope_node,  self._scope_id, tb_detail)
@@ -77,7 +91,7 @@ class SequencerTestSetupScope(SequencerScopeBase):
                 errmsg = os.linesep.join(errmsg_lines)
                 logger.error(errmsg)
 
-            handled = True
+            handled = not is_run_ending_exception(ex_type)
 
 
         self._test_scope_node.finalize()

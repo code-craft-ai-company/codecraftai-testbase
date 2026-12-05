@@ -539,5 +539,51 @@ class XmlResultRecorderWriteConsolidatedResultsTests(unittest.TestCase):
         self.assertIn("test_module", content)
 
 
+class XmlResultRecorderInvalidNameTests(unittest.TestCase):
+    """
+        MYT-508: data keys that are not XML names and characters XML 1.0 cannot represent do
+        not make the recorder fail; keys become <entry key="..."> and characters are escaped.
+    """
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def test_xml_recorder_accepts_control_characters_and_digit_keys(self):
+        import uuid
+        import xml.etree.ElementTree as ET
+
+        for pivots in ({"host": "dut \x1b[0m"}, {"3f2a": "x"}):
+            sub = tempfile.mkdtemp(dir=self.temp_dir)
+            render_info = RenderInfo(title="t", summary_filename=os.path.join(sub, "summary.xml"), summary_template=None,
+                                     stream_results_filename=os.path.join(sub, "stream.xml"),
+                                     consolidated_results_filename=os.path.join(sub, "results.xml"),
+                                     static_resource_source=None, static_resource_destination=None)
+            xr = XmlResultRecorder(runid=str(uuid.uuid4()), start=datetime.now(), render_info=render_info)
+            with xr:
+                tr = TestResult(str(uuid.uuid4()), "pkg.mod#test_x", None, ["m"], pivots)
+                tr.mark_passed()
+                tr.finalize()
+                xr.record(tr)
+            self.assertTrue(os.path.exists(os.path.join(sub, "summary.xml")), "XML summary was not written")
+
+            with open(os.path.join(sub, "stream.xml")) as f:
+                records = [r for r in f.read().split(CHAR_RECORD_SEPERATOR) if r.strip()]
+            for record in records:
+                ET.fromstring(record.split("?>", 1)[-1].strip())
+
+    def test_digit_key_is_written_as_keyed_entry(self):
+        from ccai.testbase.results.recorders.xmlresultrecorder import _dict_to_xml_element
+
+        element = _dict_to_xml_element({"pivots": {"3f2a": "x", "host": "dut"}, "9lives": "y"}, "result")
+        entry = element.find("pivots/entry")
+        self.assertEqual(entry.get("key"), "3f2a")
+        self.assertEqual(entry.text, "x")
+        self.assertEqual(element.find("pivots/host").text, "dut")
+        self.assertEqual(element.find("entry").get("key"), "9lives")
+
+
 if __name__ == '__main__':
     unittest.main()

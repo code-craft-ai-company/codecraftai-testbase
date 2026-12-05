@@ -5123,5 +5123,54 @@ class MockCleanupIntegrationTests(unittest.TestCase):
         self.assertEqual(registry.get_registered_mock_count(), 0)
 
 
+class ClassPatchRestoreTests(unittest.TestCase):
+    """
+        MYT-504: deactivating a class patch puts back exactly what the class held: the raw
+        staticmethod/classmethod descriptor, or nothing for an inherited attribute.
+    """
+
+    def test_staticmethod_survives_class_patch(self):
+        from ccai.testbase.mocking import create_class_patch
+
+        class Owner:
+            @staticmethod
+            def sm(x):
+                return x
+
+        with create_class_patch(Owner, "sm"):
+            pass
+        self.assertEqual(Owner().sm(2), 2)
+
+    def test_classmethod_binding_survives_class_patch(self):
+        from ccai.testbase.mocking import create_class_patch
+
+        class Base:
+            @classmethod
+            def cm(cls):
+                return cls.__name__
+
+        class Derived(Base):
+            pass
+
+        with create_class_patch(Base, "cm"):
+            pass
+        self.assertEqual(Derived.cm(), "Derived")
+
+    def test_inherited_attribute_not_pinned_on_subclass(self):
+        from ccai.testbase.mocking import create_class_patch
+
+        class Base:
+            def inherited(self):
+                return 1
+
+        class Derived(Base):
+            pass
+
+        with create_class_patch(Derived, "inherited"):
+            pass
+        self.assertNotIn("inherited", Derived.__dict__)
+        self.assertEqual(Derived().inherited(), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -26,6 +26,22 @@ from ccai.testbase.cli.cmdtree.agents.pathresolver import resolve_file_path
 
 HELP_CONFIG_FILE = "Path to a startup-configuration.json file."
 
+ENVIRONMENT_VARIABLE_FOR_FIELD = {
+    "testroot": "AM_TESTROOT",
+    "output_directory": "AM_OUTPUT_DIRECTORY",
+    "runid": "AM_RUN_ID",
+    "starttime": "AM_STARTTIME",
+    "console_log_level": "AM_LOG_LEVEL_CONSOLE",
+    "file_log_level": "AM_LOG_LEVEL_FILE",
+    "debugger": "AM_DEBUG_DEBUGGER",
+    "breakpoints": "AM_DEBUG_BREAKPOINTS",
+}
+"""
+    The environment variable a field is read from when the configuration file does not carry
+    the field at its top level.  The ``startup-configuration.json`` written by a test run holds
+    ``command``, ``environment`` and ``packages``; the settings are in ``environment``.
+"""
+
 
 @arcli.option("--config-file", required=True, help=HELP_CONFIG_FILE)
 @arcli.command("extract")
@@ -89,6 +105,11 @@ def _extract_field(lines: list, data: dict, source_key: str, output_key: str, in
         :param indent: Number of spaces to indent.
     """
     val = data.get(source_key)
+    if val is None:
+        environment = data.get("environment")
+        envvar_name = ENVIRONMENT_VARIABLE_FOR_FIELD.get(source_key)
+        if isinstance(environment, dict) and envvar_name is not None:
+            val = environment.get(envvar_name)
     clean = omit_unset(val)
     if clean is not None:
         lines.append(format_kv(output_key, clean, indent=indent))

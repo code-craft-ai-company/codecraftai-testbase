@@ -369,6 +369,12 @@ class TestJob(ITestJob):
                 else:
                     err_msg_lines.append("EXCLUDES: None")
 
+                if len(tseq.import_errors) > 0:
+                    err_msg_lines.append("IMPORT ERRORS (see %s):" % self._import_errors_filename)
+                    for modname, filename, _ in tseq.import_errors.values():
+                        err_msg_lines.append("    %s (%s)" % (modname, filename))
+                    err_msg_lines.append("")
+
                 err_msg = os.linesep.join(err_msg_lines)
                 self._logger.error(err_msg)
 

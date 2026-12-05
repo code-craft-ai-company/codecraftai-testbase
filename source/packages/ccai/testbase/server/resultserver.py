@@ -235,9 +235,18 @@ class TestResultRequestHandler(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=directory, **kwargs)
         return
 
+    @staticmethod
+    def _is_api_path(path: str) -> bool:
+        """
+            Indicates if a request path addresses the API ('/api' or below it), and not a
+            results file whose name merely starts with 'api'.
+        """
+        rtnval = path == '/api' or path.startswith('/api/') or path.startswith('/api?')
+        return rtnval
+
     def do_GET(self):
         """Serve a GET request."""
-        if self.path.startswith('/api'):
+        if self._is_api_path(self.path):
             self.handle_api_get(self.path)
         else:
             f = self.send_head()
@@ -250,7 +259,7 @@ class TestResultRequestHandler(SimpleHTTPRequestHandler):
     def do_POST(self):
         """Serve a POST request."""
         
-        if self.path.startswith('/api'):
+        if self._is_api_path(self.path):
             self.handle_api_post(self.path)
         else:
             self.send_error(HTTPStatus.BAD_REQUEST, "INVALID REQUEST")
@@ -260,8 +269,11 @@ class TestResultRequestHandler(SimpleHTTPRequestHandler):
     def do_PUT(self):
         """Serve a PUT request."""
         
-        if self.path.startswith('/api'):
+        if self._is_api_path(self.path):
             self.handle_api_put(self.path)
+        else:
+            # Every request gets a response; files are not writable through the server.
+            self.send_error(HTTPStatus.METHOD_NOT_ALLOWED, "PUT is only supported for the API")
 
         return
 

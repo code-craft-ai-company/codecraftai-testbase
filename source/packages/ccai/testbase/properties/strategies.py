@@ -628,13 +628,29 @@ class DictionaryStrategy(Strategy):
         self._min_size = min_size
         self._max_size = max_size
 
+    # Duplicate keys collapse, so keep drawing distinct keys up to a budget; if even
+    # min_size distinct keys cannot be drawn the example is rejected.
+    _DISTINCT_ATTEMPT_FACTOR = 10
+
     def generate(self, rng: random.Random) -> dict:
         length = rng.randint(self._min_size, self._max_size)
         result = {}
-        for _ in range(length):
+        attempts = 0
+        budget = max(length * self._DISTINCT_ATTEMPT_FACTOR, length + 10)
+        while len(result) < length and attempts < budget:
+            attempts += 1
             k = self._keys.generate(rng)
+            if k in result:
+                continue
             v = self._values.generate(rng)
             result[k] = v
+
+        if len(result) < self._min_size:
+            from ccai.testbase.properties.assumptions import UnsatisfiedAssumption
+            raise UnsatisfiedAssumption(
+                f"Could not draw {self._min_size} distinct keys for dictionaries() after {attempts} attempts"
+            )
+
         return result
 
     def shrink(self, value: dict) -> Iterator[dict]:
@@ -965,8 +981,10 @@ class SetStrategy(Strategy):
         Strategy that generates random ``set`` objects.
 
         Each element is generated using the provided element strategy.
-        Due to set uniqueness constraints, the actual size may be smaller
-        than requested if the element strategy produces duplicates.
+        Duplicate elements are drawn again, up to an attempt budget; the size
+        is never smaller than ``min_size`` (the example is rejected with
+        ``UnsatisfiedAssumption`` when the element strategy cannot produce
+        that many distinct values).
 
         Shrinking first yields the empty set, then the first half,
         then tries removing single elements.
@@ -981,14 +999,24 @@ class SetStrategy(Strategy):
         self._min_size = min_size
         self._max_size = max_size
 
+    _DISTINCT_ATTEMPT_FACTOR = 10
+
     def generate(self, rng: random.Random) -> set:
         target_length = rng.randint(self._min_size, self._max_size)
         result = set()
         # Allow extra attempts for uniqueness
-        for _ in range(target_length * 3):
+        budget = max(target_length * self._DISTINCT_ATTEMPT_FACTOR, target_length + 10)
+        for _ in range(budget):
             if len(result) >= target_length:
                 break
             result.add(self._element.generate(rng))
+
+        if len(result) < self._min_size:
+            from ccai.testbase.properties.assumptions import UnsatisfiedAssumption
+            raise UnsatisfiedAssumption(
+                f"Could not draw {self._min_size} distinct elements for sets() after {budget} attempts"
+            )
+
         return result
 
     def shrink(self, value: set) -> Iterator[set]:

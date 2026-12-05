@@ -14,9 +14,10 @@ __credits__ = []
 
 
 
-from typing import Any, Optional
+from typing import Any, List, Optional
 
 import json
+import os
 
 from datetime import datetime
 
@@ -396,6 +397,27 @@ class JsonResultRecorder(ResultRecorder):
 
         return
 
+
+    def load_result_stream(self) -> List[dict]:
+        """
+            Loads the records of the JSOS result stream file written by this recorder.  The
+            records are JSON objects separated by the ASCII record separator.  A stream file
+            that does not exist yet holds no records.
+
+            :returns: The list of records in the order they were written.
+        """
+        records = []
+
+        stream_filename = self._render_info.stream_results_filename
+        if os.path.exists(stream_filename):
+            with open(stream_filename, 'r') as sin:
+                stream_content = sin.read()
+
+            for chunk in stream_content.split(CHAR_RECORD_SEPERATOR):
+                if len(chunk.strip()) > 0:
+                    records.append(json.loads(chunk))
+
+        return records
 
     def write_consolidated_results(self, root_node: dict):
         """

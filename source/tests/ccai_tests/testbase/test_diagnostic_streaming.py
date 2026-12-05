@@ -791,5 +791,43 @@ class TestStreamFile(unittest.TestCase):
         DiagnosticStreamManager.shutdown()
 
 
+class DiagnosticStreamQueueDeliveryTests(unittest.TestCase):
+    """
+        MYT-879: queued events are offered to the handler even when it reports disconnected
+        (its send() reconnects), and dropped events are logged.
+    """
+
+    def setUp(self):
+        self._saved = (DiagnosticStreamManager._handler, DiagnosticStreamManager._config, DiagnosticStreamManager._event_queue)
+
+    def tearDown(self):
+        DiagnosticStreamManager._handler, DiagnosticStreamManager._config, DiagnosticStreamManager._event_queue = self._saved
+
+    def test_flush_sends_through_reconnecting_handler(self):
+        import queue
+
+        class ReconnectingHandler:
+            def __init__(self):
+                self.sent = []
+
+            def is_connected(self):
+                return False
+
+            def send(self, event):
+                self.sent.append(event)
+                return True
+
+        handler = ReconnectingHandler()
+        DiagnosticStreamManager._handler = handler
+        DiagnosticStreamManager._config = DiagnosticStreamConfig(enabled=True, retry_count=0, retry_delay=0)
+        DiagnosticStreamManager._event_queue = queue.Queue()
+        event = DiagnosticStreamEvent(label="prerun", integration_name="it", level=1, data={})
+        DiagnosticStreamManager._event_queue.put(event)
+
+        DiagnosticStreamManager._flush_queue()
+
+        self.assertEqual(handler.sent, [event])
+
+
 if __name__ == "__main__":
     unittest.main()

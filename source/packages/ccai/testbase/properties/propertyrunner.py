@@ -238,11 +238,18 @@ class PropertyRunner:
                     f"for the strategies being used."
                 )
 
-            # Generate values for this example
-            generated_values = {
-                name: strategy.generate(self._rng)
-                for name, strategy in strategies.items()
-            }
+            # Generate values for this example.  A strategy that cannot produce a value (a
+            # filter that keeps rejecting, a min_size that cannot be met) rejects the example
+            # the same way assume() does, it does not escape the runner.
+            try:
+                generated_values = {
+                    name: strategy.generate(self._rng)
+                    for name, strategy in strategies.items()
+                }
+            except UnsatisfiedAssumption:
+                assumptions_rejected += 1
+                example_index += 1
+                continue
 
             # Merge injected and generated args
             all_args = {}

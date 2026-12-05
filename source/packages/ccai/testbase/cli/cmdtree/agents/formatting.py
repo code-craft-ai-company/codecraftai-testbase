@@ -37,6 +37,36 @@ def omit_unset(value) -> Optional[str]:
     return sval
 
 
+def format_detail_item(item) -> str:
+    """
+        Formats one item of the 'failures' or 'errors' list of a result record's 'detail' as a
+        single line.  Items written by the recorders are traceback details (``extype``,
+        ``exargs`` and ``traces`` with the innermost call first); the innermost origin is
+        appended so the reader knows where the exception was raised.  An item that carries a
+        ``message`` is shown as that message.
+
+        :param item: The detail item, a dict or a string.
+
+        :returns: The formatted line.
+    """
+    rtnval = str(item)
+
+    if isinstance(item, dict):
+        if "message" in item:
+            rtnval = str(item["message"])
+        elif "extype" in item:
+            exargs = item.get("exargs") or []
+            rtnval = "{}: {}".format(item["extype"], ", ".join(str(arg) for arg in exargs))
+
+            traces = item.get("traces") or []
+            if len(traces) > 0 and isinstance(traces[0], dict):
+                origin = traces[0].get("origin") or {}
+                if "file" in origin:
+                    rtnval += " ({}:{} in {})".format(origin.get("file"), origin.get("lineno"), origin.get("scope"))
+
+    return rtnval
+
+
 def format_kv(key: str, value: str, indent: int = 0) -> str:
     """
         Formats a key-value pair as a compact output line.

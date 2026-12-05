@@ -95,7 +95,16 @@ class ResourceOrigin:
             descstr += " constraints={}".format(repr(cval))
         return descstr
 
-    def generate_call(self, constraints: Optional[dict] = None):
+    def generate_call(self, constraints: Optional[dict] = None, call_name: Optional[str] = None):
+        """
+            Generates the source code of the call to the factory function.
+
+            :param constraints: The constraints passed to the factory, if any.
+            :param call_name: The name the factory is imported under in the generated code,
+                the factory function name when not given.
+
+            :returns: The call expression as a string.
+        """
         call_arg_str = ""
 
         call_args = [param for param in self.source_signature.parameters]
@@ -105,6 +114,9 @@ class ResourceOrigin:
         if len(call_args) > 0:
             call_arg_str = ", ".join(call_args)
 
-        call_str = "{}({})".format(self._source.source_function.__name__, call_arg_str)
+        if call_name is None:
+            call_name = self._source.source_function.__name__
+
+        call_str = "{}({})".format(call_name, call_arg_str)
         
         return call_str

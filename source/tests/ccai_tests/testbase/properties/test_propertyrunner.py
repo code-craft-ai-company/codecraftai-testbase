@@ -736,5 +736,24 @@ class PropertyRunnerTestResultMetadataTests(unittest.TestCase):
         return
 
 
+class StrategyExhaustionTests(unittest.TestCase):
+    """
+        MYT-818: a strategy that cannot produce a value rejects the example like assume()
+        does; UnsatisfiedAssumption does not escape PropertyRunner.run().
+    """
+
+    def test_filter_exhaustion_is_a_rejection_not_an_escape(self):
+        from ccai.testbase.properties.assumptions import UnsatisfiedAssumption
+
+        strat = integers(0, 1000).filter(lambda v: v == 5)
+        runner = PropertyRunner({"max_examples": 5}, 12345, "test_func", MockRecorder(), "parent-001")
+        try:
+            runner.run(lambda x: None, {"x": strat}, {})
+        except UnsatisfiedAssumption:
+            self.fail("UnsatisfiedAssumption escaped PropertyRunner.run instead of being counted as a rejected example")
+        except RuntimeError:
+            pass   # 'too many assumption rejections' is the expected outcome when every example is rejected
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -18,7 +18,7 @@ __credits__ = []
 
 
 from abc import ABC, abstractmethod
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 import uuid
@@ -133,7 +133,8 @@ class StandaloneRunMetadata(IRunMetadata):
 
         resolved_start = starttime
         if resolved_start is None:
-            resolved_start = datetime.now()
+            # Timezone-aware so the start and stop written to the summary carry their offset.
+            resolved_start = datetime.now(timezone.utc)
         self._starttime = resolved_start
 
         resolved_timeout = testrun_timeout
@@ -166,6 +167,10 @@ class StandaloneRunMetadata(IRunMetadata):
 
     @property
     def job_seed(self) -> str:
+        if self._job_seed is None:
+            # The seed given with '--job-seed' (AM_JOB_SEED) makes a run reproducible; a fresh
+            # one is generated only when none was given.
+            self._job_seed = environment.get_job_seed()
         if self._job_seed is None:
             self._job_seed = str(uuid.uuid4())
         return self._job_seed

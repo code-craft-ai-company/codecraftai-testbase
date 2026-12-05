@@ -72,8 +72,8 @@ class CLIDebuggingIntegrationTests(unittest.TestCase):
                 timeout=None
             )
 
-        # Verify override_debug_debugger was called (note: implementation uses 'debugpy' for any debugger value)
-        mock_debugger.assert_called()
+        # MYT-815: the debugger that was asked for is the one stored
+        mock_debugger.assert_called_with('pdb')
 
     @patch('ccai.runtime.optionoverrides.AM_RUNTIME_OPTION_OVERRIDES.override_debug_debugger')
     @patch('ccai.runtime.optionoverrides.AM_RUNTIME_OPTION_OVERRIDES.override_testroot')

@@ -15,6 +15,7 @@ import sys
 from ccai.arcli import decorators as arcli
 
 from ccai.testbase.cli.cmdtree.agents.formatting import (
+    format_detail_item,
     format_kv,
     format_error,
 )
@@ -59,13 +60,14 @@ def command_agents_testresult_failures(results_file: str):
         # Include brief error summary if available
         detail = entry.get("detail")
         if detail is not None:
+            # A FAILED test carries its assertion in 'failures', an ERRORED one in 'errors'.
+            failures = detail.get("failures", [])
+            for failure_item in failures:
+                lines.append(format_kv("failure", format_detail_item(failure_item), indent=2))
+
             errors = detail.get("errors", [])
             for error_item in errors:
-                if isinstance(error_item, dict):
-                    msg = error_item.get("message", str(error_item))
-                    lines.append(format_kv("error", msg, indent=2))
-                elif isinstance(error_item, str):
-                    lines.append(format_kv("error", error_item, indent=2))
+                lines.append(format_kv("error", format_detail_item(error_item), indent=2))
 
     if lines:
         print("\n".join(lines))

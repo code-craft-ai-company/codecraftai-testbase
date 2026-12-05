@@ -30,6 +30,7 @@ from ccai.xmodules.xlogging.enhancedloggers import getEnhancedLogger
 
 from ccai.testbase.results.model.testresult import TestResult
 from ccai.testbase.results.recorders.resultrecorder import ResultRecorder
+from ccai.testbase.sequencing.sequencerscopebase import is_run_ending_exception
 from ccai.testbase.sequencing.testactivity import TestActivity
 
 logger = getEnhancedLogger()
@@ -62,6 +63,7 @@ class SequencerTestScope:
 
         self._tc_byproducts_folder = None
         self._activity_stream_filename = None
+        self._previous_active_test_scope = None
         return
 
     @property
@@ -153,6 +155,11 @@ class SequencerTestScope:
             self._result = self._sequencer.create_test_result_node(self._scope_id, self._test_name, self._monikers, self._pivots, parent_inst=self._parent_scope_id)
             self._recorder.preview(self._result)
             self._test_scope_enter()
+
+            # Make this scope reachable through 'sequencer.find_test_scope()' so components
+            # that only hold the sequencer can mark activities for the running test.
+            self._previous_active_test_scope = getattr(self._sequencer, "active_test_scope", None)
+            self._sequencer.active_test_scope = self
         except BaseException:
             # If __enter__ raises, Python never calls __exit__, so the scope
             # id pushed above would be left on the stack.  Every OUTER scope's
@@ -165,6 +172,7 @@ class SequencerTestScope:
 
     def __exit__(self, ex_type: Type, ex_inst: BaseException, ex_tb: TracebackType) -> bool:
         handled = True
+        expected_exception_raised = False
 
         if self._expected_failure is not None:
             # Expected failure handling: the @expect_exception decorator set
@@ -173,6 +181,7 @@ class SequencerTestScope:
             reason = self._expected_failure.get("reason", "")
 
             if ex_type is not None and issubclass(ex_type, expected_type):
+                expected_exception_raised = True
                 # The expected exception was raised — test passes.
                 # Individual check results (e.g., from PropertyRunner) are
                 # already recorded and may show as FAILED at the check level.
@@ -229,6 +238,12 @@ class SequencerTestScope:
         else:
             self._result.mark_passed()
 
+        if ex_type is not None and not expected_exception_raised and is_run_ending_exception(ex_type):
+            # KeyboardInterrupt, SystemExit, ConfigurationError, SemanticError and the run
+            # timeout end the run: the result of this test is recorded below and then the
+            # exception propagates so no further test is started.
+            handled = False
+
         # Call test scope exit before we finalize our results
         self._test_scope_exit()
 
@@ -236,6 +251,7 @@ class SequencerTestScope:
         self._recorder.record(self._result)
 
         self._scope_node.finalize()
+        self._sequencer.active_test_scope = self._previous_active_test_scope
         self._sequencer.scope_id_pop(self._context_identifier)
 
         logger.info("TEST SCOPE EXIT: {}, {}".format(self._context_identifier, self._scope_id))

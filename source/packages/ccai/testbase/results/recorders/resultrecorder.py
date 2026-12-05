@@ -646,7 +646,7 @@ class ResultRecorder:
 
             # Extract key fields for processing
             ritem_inst = ritem["instance"]  # Unique identifier for this node
-            ritem_type = ritem["type"]       # ResultType name (JOB, TEST, etc.)
+            ritem_type = ritem["rtype"]      # ResultType name (JOB, TEST, etc.)
 
             # CASE: JOB RECORD (ROOT NODE)
             # ----------------------------
@@ -660,6 +660,9 @@ class ResultRecorder:
 
                 # Initialize the items list for child containers (TestContainers)
                 root_node["items"] = []
+
+                # Register the root so its children find their parent
+                node_lookup[ritem_inst] = ritem
             else:
                 # CASE: NON-ROOT RECORD
                 # ---------------------
@@ -700,17 +703,6 @@ class ResultRecorder:
                 # They may have associated TaskingGroups for distributed execution.
                 elif ritem_type == ResultType.TEST.name:
 
-                    # Add to parent's items list (parent is TestContainer)
-                    parent_node_items: list = parent_node["items"]
-                    parent_node_items.append(ritem)
-                    
-                    # Initialize tasking_groups and checks lists if not present
-                    # (may already exist from preview record)
-                    if "tasking_groups" not in ritem:
-                        ritem["tasking_groups"] = []
-                    if "checks" not in ritem:
-                        ritem["checks"] = []
-
                     # PREVIEW/FINAL RECORD MERGING:
                     # If a preview record exists in the lookup, merge the final
                     # record data into it. This preserves tree references while
@@ -720,8 +712,18 @@ class ResultRecorder:
                         preview_info.update(ritem)
 
                     else:
-                        # This must be an injected failure that does not have a preview
-                        # (e.g., a test that failed during collection/setup)
+                        # The first record of the test (its preview, or an injected failure
+                        # that has no preview): add it to its parent's items list (parent is
+                        # a TestContainer)
+                        parent_node_items: list = parent_node["items"]
+                        parent_node_items.append(ritem)
+
+                        # Initialize tasking_groups and checks lists if not present
+                        if "tasking_groups" not in ritem:
+                            ritem["tasking_groups"] = []
+                        if "checks" not in ritem:
+                            ritem["checks"] = []
+
                         node_lookup[ritem_inst] = ritem
 
                 # CASE: TASKING_GROUP RECORD
@@ -729,21 +731,20 @@ class ResultRecorder:
                 # TaskingGroups contain related TaskingResults from distributed
                 # task execution within a single test.
                 elif ritem_type == ResultType.TASKING_GROUP.name:
-                    # Add to parent's tasking_groups list (parent is TestResult)
-                    parent_node_taskinggroups: list = parent_node["tasking_groups"]
-                    parent_node_taskinggroups.append(ritem)
-
-                    # Initialize taskings list if not present
-                    if "taskings" not in ritem:
-                        ritem["taskings"] = []
-
                     # PREVIEW/FINAL RECORD MERGING (same pattern as TEST)
                     if ritem_inst in node_lookup:
                         preview_info: dict = node_lookup[ritem_inst]
                         preview_info.update(ritem)
 
                     else:
-                        # This must be an injected failure that does not have a preview
+                        # Add to parent's tasking_groups list (parent is TestResult)
+                        parent_node_taskinggroups: list = parent_node.setdefault("tasking_groups", [])
+                        parent_node_taskinggroups.append(ritem)
+
+                        # Initialize taskings list if not present
+                        if "taskings" not in ritem:
+                            ritem["taskings"] = []
+
                         node_lookup[ritem_inst] = ritem
 
                 # CASE: TASKING RECORD
@@ -751,17 +752,16 @@ class ResultRecorder:
                 # TaskingResults represent individual distributed task outcomes
                 # with worker information and return values.
                 elif ritem_type == ResultType.TASKING.name:
-                    # Add to parent's taskings list (parent is TaskingGroup)
-                    parent_node_taskings: list = parent_node["taskings"]
-                    parent_node_taskings.append(ritem)
-
                     # PREVIEW/FINAL RECORD MERGING (same pattern as TEST)
                     if ritem_inst in node_lookup:
                         preview_info: dict = node_lookup[ritem_inst]
                         preview_info.update(ritem)
 
                     else:
-                        # This must be an injected failure that does not have a preview
+                        # Add to parent's taskings list (parent is TaskingGroup)
+                        parent_node_taskings: list = parent_node.setdefault("taskings", [])
+                        parent_node_taskings.append(ritem)
+
                         node_lookup[ritem_inst] = ritem
 
                 # CASE: CHECK RECORD
@@ -769,18 +769,18 @@ class ResultRecorder:
                 # CheckResults represent individual property test check outcomes
                 # with generated values, example index, and seed.
                 elif ritem_type == ResultType.CHECK.name:
-                    # Add to parent's checks list (parent is TestResult)
-                    if "checks" not in parent_node:
-                        parent_node["checks"] = []
-                    parent_node_checks: list = parent_node["checks"]
-                    parent_node_checks.append(ritem)
-
                     # PREVIEW/FINAL RECORD MERGING (same pattern as TEST)
                     if ritem_inst in node_lookup:
                         preview_info: dict = node_lookup[ritem_inst]
                         preview_info.update(ritem)
 
                     else:
+                        # Add to parent's checks list (parent is TestResult)
+                        if "checks" not in parent_node:
+                            parent_node["checks"] = []
+                        parent_node_checks: list = parent_node["checks"]
+                        parent_node_checks.append(ritem)
+
                         node_lookup[ritem_inst] = ritem
 
         # STEP 3: WRITE CONSOLIDATED RESULTS
@@ -855,10 +855,13 @@ class ResultRecorder:
             # Mark as finalized to prevent duplicate finalization
             self._finalized = True
 
-            self._stop = datetime.now()
+            # The stop time uses the timezone of the start time (UTC for a standalone run) and the
+            # same ISO 8601 format, so both can be parsed and compared the same way.
+            start_tz = self._start.tzinfo if isinstance(self._start, datetime) else None
+            self._stop = datetime.now(start_tz)
 
             # Update summary with final timing and result details
-            self._summary["stop"] = str(self._stop)
+            self._summary["stop"] = self._stop.isoformat()
 
             # Populate the detail section with final test counts
             self._summary["detail"] = {
@@ -1045,7 +1048,8 @@ class ResultRecorder:
 
             :rtype: List[dict]
         """
-        return
+        rtnval = []
+        return rtnval
 
 
     def preview(self, result: ResultNode):
@@ -1148,8 +1152,9 @@ class ResultRecorder:
                     # - All other statuses: Update/add task in running_tasks
                     # This maintains an accurate view of currently active tasks.
                     if progress.status == ProgressCode.Completed:
-                        # Task completed - remove from running tasks dictionary
-                        del self._running_tasks[progress.id]
+                        # Task completed - remove from running tasks dictionary.  A task can
+                        # report completion without an earlier progress report.
+                        self._running_tasks.pop(progress.id, None)
                     else:
                         # Task still active - update its progress in the dictionary
                         # as_dict() serializes the ProgressInfo for storage

@@ -271,5 +271,40 @@ class ResultsCommandServiceGroupTests(unittest.TestCase):
                       group_testbase_services._command_nodes.keys())
 
 
+class ResultServerRoutingTests(unittest.TestCase):
+    """
+        MYT-821: only '/api' and paths below it are API requests, and a PUT to anything else
+        gets an error response instead of no response at all.
+    """
+
+    def _handler(self, path):
+        from ccai.testbase.server.resultserver import TestResultRequestHandler
+
+        handler = TestResultRequestHandler.__new__(TestResultRequestHandler)
+        handler.path = path
+        handler.send_error = MagicMock()
+        handler.handle_api_put = MagicMock()
+        handler.handle_api_post = MagicMock()
+        return handler
+
+    def test_put_to_non_api_path_gets_405(self):
+        from http import HTTPStatus
+
+        handler = self._handler("/testresults.json")
+        handler.do_PUT()
+        handler.handle_api_put.assert_not_called()
+        handler.send_error.assert_called_once()
+        self.assertEqual(handler.send_error.call_args[0][0], HTTPStatus.METHOD_NOT_ALLOWED)
+
+    def test_api_prefix_is_matched_on_a_path_boundary(self):
+        handler = self._handler("/apidocs.html")
+        handler.do_POST()
+        handler.handle_api_post.assert_not_called()
+
+        handler = self._handler("/api/bugs")
+        handler.do_PUT()
+        handler.handle_api_put.assert_called_once_with("/api/bugs")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -142,7 +142,7 @@ def command_testbase_testing_run(root: Optional[str], includes: Optional[List[st
             AM_RUNTIME_OPTION_OVERRIDES.override_debug_debugger('debugpy')
 
     if debugger is not None:
-        AM_RUNTIME_OPTION_OVERRIDES.override_debug_debugger('debugpy')
+        AM_RUNTIME_OPTION_OVERRIDES.override_debug_debugger(debugger)
 
     # Handle debug port configuration
     # Port range takes precedence over specific port

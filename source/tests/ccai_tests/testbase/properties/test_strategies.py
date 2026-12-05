@@ -1225,5 +1225,38 @@ class RegexStrategyTests(unittest.TestCase):
             strategy.generate(random.Random(37))
 
 
+class CollectionMinSizeTests(unittest.TestCase):
+    """
+        MYT-506: dictionaries() and sets() never return fewer than min_size entries; when the
+        value space is too small the example is rejected with UnsatisfiedAssumption.
+    """
+
+    def test_dictionaries_respect_min_size(self):
+        from ccai.testbase.properties.strategies import booleans, dictionaries, integers
+
+        rng = random.Random(1)
+        strat = dictionaries(booleans(), integers(), min_size=2, max_size=2)
+        sizes = {len(strat.generate(rng)) for _ in range(200)}
+        self.assertEqual(sizes, {2})
+
+    def test_sets_respect_min_size(self):
+        from ccai.testbase.properties.strategies import integers, sets
+
+        rng = random.Random(1)
+        strat = sets(integers(0, 3), min_size=4, max_size=4)
+        sizes = {len(strat.generate(rng)) for _ in range(200)}
+        self.assertEqual(sizes, {4})
+
+    def test_impossible_min_size_is_rejected(self):
+        from ccai.testbase.properties.assumptions import UnsatisfiedAssumption
+        from ccai.testbase.properties.strategies import booleans, integers, sets, dictionaries
+
+        rng = random.Random(1)
+        with self.assertRaises(UnsatisfiedAssumption):
+            sets(booleans(), min_size=3, max_size=3).generate(rng)
+        with self.assertRaises(UnsatisfiedAssumption):
+            dictionaries(booleans(), integers(), min_size=3, max_size=3).generate(rng)
+
+
 if __name__ == '__main__':
     unittest.main()

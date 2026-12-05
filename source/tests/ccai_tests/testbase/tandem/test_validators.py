@@ -1,3 +1,5 @@
+import threading
+import time
 import unittest
 
 from ccai.errors.exceptions import SemanticError
@@ -112,6 +114,73 @@ class LoopingValidatorTests(unittest.TestCase):
         wctx.mark_final_attempt()
         with self.assertRaises(TimeoutError):
             lv._wait_for_shutdown(wctx)
+
+
+class LoopingValidatorShutdownWaitTests(unittest.TestCase):
+    """
+        MYT-128: finalize() validates only after the worker thread has exited, and wait()
+        returns at once when the worker already finished.
+    """
+
+    def test_finalize_waits_for_worker_thread(self):
+        observed = {}
+
+        class SlowLoopingValidator(LoopingValidator):
+            def do_work(self):
+                time.sleep(1.0)
+                return True
+
+            def validate(self):
+                observed["alive_during_validate"] = self._thread.is_alive()
+
+        lv = SlowLoopingValidator(shutdown_timeout=10, shutdown_interval=1)
+        lv.attach_to_test(DummyScope(), "slow")
+        lv.initialize()
+        time.sleep(0.2)
+        lv.finalize()
+
+        self.assertFalse(observed["alive_during_validate"], "validate() ran while the worker thread was still running")
+        self.assertEqual(lv._state, LoopingValidatorState.Shutdown)
+
+    def test_wait_returns_when_worker_already_finished(self):
+
+        class DoneLoopingValidator(LoopingValidator):
+            def do_work(self):
+                return False
+
+            def validate(self):
+                return
+
+        lv = DoneLoopingValidator(shutdown_timeout=2, shutdown_interval=1)
+        lv.attach_to_test(DummyScope(), "done")
+        lv.initialize()
+        time.sleep(0.2)
+
+        started = time.time()
+        lv.wait()
+        self.assertLess(time.time() - started, 1.0)
+        self.assertEqual(lv._state, LoopingValidatorState.Finished)
+
+    def test_wait_times_out_for_a_worker_that_does_not_stop(self):
+        release = threading.Event()
+
+        class StuckLoopingValidator(LoopingValidator):
+            def do_work(self):
+                release.wait(5)
+                return False
+
+            def validate(self):
+                return
+
+        lv = StuckLoopingValidator(shutdown_timeout=0.2, shutdown_interval=0.1)
+        lv.attach_to_test(DummyScope(), "stuck")
+        lv.initialize()
+        try:
+            with self.assertRaises(TimeoutError):
+                lv.wait()
+        finally:
+            release.set()
+            lv._thread.join(5)
 
 
 if __name__ == "__main__":

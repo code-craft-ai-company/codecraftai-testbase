@@ -1248,11 +1248,14 @@ class DiagnosticStreamManager:
                 except queue.Empty:
                     continue
 
-                # Process the event
-                if cls._handler and cls._handler.is_connected():
+                # Process the event.  A handler that lost its connection reconnects in
+                # send(), so the event is offered to it even when it reports disconnected.
+                if cls._handler:
                     success = cls._send_with_retry(event)
                     if not success:
-                        logger.warning(f"Failed to send event after retries: {event}")
+                        logger.warning(f"Failed to send event after retries, event dropped: {event}")
+                else:
+                    logger.warning(f"No diagnostic stream handler, event dropped: {event}")
 
                 cls._event_queue.task_done()
 
@@ -1274,8 +1277,11 @@ class DiagnosticStreamManager:
         while not cls._event_queue.empty():
             try:
                 event = cls._event_queue.get_nowait()
-                if cls._handler and cls._handler.is_connected():
-                    cls._handler.send(event)
+                if cls._handler:
+                    if not cls._send_with_retry(event):
+                        logger.warning(f"Failed to send event while flushing, event dropped: {event}")
+                else:
+                    logger.warning(f"No diagnostic stream handler while flushing, event dropped: {event}")
                 cls._event_queue.task_done()
             except queue.Empty:
                 break

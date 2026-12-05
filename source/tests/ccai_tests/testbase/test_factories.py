@@ -106,5 +106,47 @@ class CreateTemporaryDirectoryTests(unittest.TestCase):
             pass
 
 
+class TemporaryDirectoryCleanupCompatibilityTests(unittest.TestCase):
+    """
+        MYT-651: the cleanup works on interpreters without rmtree(onexc=) (Python 3.10/3.11),
+        through the onerror adapter.
+    """
+
+    def test_onerror_adapter_ignores_missing_path(self):
+        from ccai.testbase.factories import _ignore_missing_exc_info
+
+        missing = FileNotFoundError("gone")
+        _ignore_missing_exc_info(os.remove, "/nonexistent", (FileNotFoundError, missing, None))
+
+    def test_onerror_adapter_reraises_other_errors(self):
+        from ccai.testbase.factories import _ignore_missing_exc_info
+
+        denied = PermissionError("denied")
+        with self.assertRaises(PermissionError):
+            _ignore_missing_exc_info(os.remove, "/locked", (PermissionError, denied, None))
+
+    def test_cleanup_uses_onerror_before_python_312(self):
+        from unittest import mock
+
+        import ccai.testbase.factories as factories_module
+
+        calls = []
+
+        def fake_rmtree(path, ignore_errors=False, **kwargs):
+            calls.append(kwargs)
+            return
+
+        with mock.patch.object(factories_module.sys, "version_info", (3, 11, 0)), \
+             mock.patch.object(factories_module.shutil, "rmtree", fake_rmtree):
+            gen = create_temporary_directory()
+            directory = next(gen)
+            gen.close()
+
+        shutil.rmtree(directory, ignore_errors=True)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("onerror", calls[0])
+        self.assertNotIn("onexc", calls[0])
+
+
 if __name__ == "__main__":
     unittest.main()

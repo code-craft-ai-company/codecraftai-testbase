@@ -583,5 +583,56 @@ class DiagnosticCompressionDiagnosticFolderTests(unittest.TestCase):
         self.assertIsNone(result)
 
 
+class DecompressArchiveSafetyTests(unittest.TestCase):
+    """
+        MYT-251: a tar archive cannot write outside the extraction directory through a chain
+        of symlink members.  MYT-503: '.tar.gz' archives are detected as tar, not plain gzip.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = self._tmp.name
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_tar_symlink_chain_cannot_write_outside_target(self):
+        import io
+        import tarfile
+
+        archive = os.path.join(self.tmp, "evil.tar.bz2")
+        with tarfile.open(archive, "w:bz2") as tf:
+            for name, target in (("a", "."), ("a/b", "..")):
+                ti = tarfile.TarInfo(name)
+                ti.type = tarfile.SYMTYPE
+                ti.linkname = target
+                tf.addfile(ti)
+            data = b"escaped\n"
+            ti = tarfile.TarInfo("a/b/escaped.txt")
+            ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
+
+        os.makedirs(os.path.join(self.tmp, "out"))
+        try:
+            DiagnosticCompression.decompress_file(archive, output_path=os.path.join(self.tmp, "out", "extract"))
+        except Exception:
+            pass
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "out", "escaped.txt")),
+                         "archive member written outside the extraction directory")
+
+    def test_tar_gz_round_trip_extracts_directory(self):
+        src = os.path.join(self.tmp, "d")
+        os.makedirs(src)
+        with open(os.path.join(src, "f.txt"), "w") as f:
+            f.write("x")
+
+        archive = DiagnosticCompression.compress_directory(src)
+        self.assertTrue(archive.endswith(".tar.gz"))
+
+        out = DiagnosticCompression.decompress_file(archive, output_path=os.path.join(self.tmp, "out"))
+        self.assertTrue(os.path.isdir(out), "decompress_file treated the .tar.gz as plain gzip")
+        self.assertTrue(os.path.exists(os.path.join(out, "d", "f.txt")) or os.path.exists(os.path.join(out, "f.txt")))
+
+
 if __name__ == "__main__":
     unittest.main()

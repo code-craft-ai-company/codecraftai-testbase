@@ -37,7 +37,8 @@
                 "testing",
                 "run",
                 "--root=${workspaceFolder}/source/testroots/ccai",
-                "--includes=ccai.tests"
+                "--includes=ccai.tests",
+                "--excludes=ccai.tests.testbase.reporting.test_import_failure"
             ],
             "console": "integratedTerminal",
             "justMyCode": false

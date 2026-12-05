@@ -32,9 +32,11 @@ from ccai.errors.xtraceback import TracebackDetail
 from ccai.xmodules.xlogging.enhancedloggers import getEnhancedLogger
 from ccai.xmodules.ximport import import_file
 from ccai.xmodules.jsos import CHAR_RECORD_SEPERATOR
-from ccai.xmodules.debugging import debugger_wellknown_breakpoint_code_append
 
 from ccai.testbase import environment
+# The debuggingext variant honours --debug-port / --debug-port-range (the ccai.xmodules.debugging
+# version always uses port 5678).  It keeps the module-level name the sequencer has always used.
+from ccai.testbase.debuggingext import debugger_wellknown_breakpoint_code_append_with_port as debugger_wellknown_breakpoint_code_append
 from ccai.testbase.output.outputcontext import IOutputContext, SimpleOutputContext
 
 from ccai.testbase.injection.injectionregistry import injection_registry
@@ -98,6 +100,7 @@ import logging
 from ccai.xmodules.xlogging.enhancedloggers import getEnhancedLogger
 
 from ccai.testbase.constraints import ConstraintsCatalog
+from ccai.testbase.sequencing.resourcefactorydriver import ResourceFactoryDriver
 
 logger = getEnhancedLogger()
 
@@ -1595,8 +1598,9 @@ class TestSequencer:
                     \"\"\"
                     with sequencer.enter_session_scope_context() as ssc:
                         from package.factories import create_session_resource
-                        for session_param in create_session_resource():
-                            scope_package_module(sequencer, session_param)
+                        with ResourceFactoryDriver(create_session_resource()) as session_param__factory:
+                            for session_param in session_param__factory:
+                                scope_package_module(sequencer, session_param)
                     return
 
                 def scope_package_module(sequencer, session_param):
@@ -2250,8 +2254,9 @@ class TestSequencer:
                             from package.factories import create_session_resource
 
                             # Create session-scoped parameters and call child scopes
-                            for session_param in create_session_resource():
-                                scope_package_module(sequencer, session_param)
+                            with ResourceFactoryDriver(create_session_resource()) as session_param__factory:
+                                for session_param in session_param__factory:
+                                    scope_package_module(sequencer, session_param)
                         return
 
             See Also:
@@ -2300,6 +2305,8 @@ class TestSequencer:
         configured_breakpoints = environment.get_debug_breakpoints()
 
         if debugger_name is not None and configured_breakpoints is not None:
+            # debugger_wellknown_breakpoint_code_append is the debuggingext *_with_port variant,
+            # so the generated code listens on the port chosen by --debug-port / --debug-port-range
             debugger_wellknown_breakpoint_code_append(debugger_name, WELLKNOWN_BREAKPOINTS.TESTRUN_START, method_lines, current_indent, configured_breakpoints)
 
         method_lines.append('')
@@ -2351,10 +2358,13 @@ class TestSequencer:
         # parameter factory function is called and its results are iterated.
         # This creates the parameter instances that will be passed to child scopes.
         #
-        # Example generated code:
-        #   for session_db in create_database_connection():
-        #       for session_api in create_api_client():
-        #           scope_package_module(sequencer, session_db, session_api)
+        # Example generated code (the ResourceFactoryDriver resumes a factory for its
+        # teardown when a later factory or a child scope raises):
+        #   with ResourceFactoryDriver(create_database_connection()) as session_db__factory:
+        #       for session_db in session_db__factory:
+        #           with ResourceFactoryDriver(create_api_client()) as session_api__factory:
+        #               for session_api in session_api__factory:
+        #                   scope_package_module(sequencer, session_db, session_api)
         #
         # Each parameter is added to child_call_args so it can be passed to
         # child scope functions.
@@ -2374,8 +2384,12 @@ class TestSequencer:
                 # Generate the factory function call (may include constraints)
                 source_func_call = porigin.generate_call(constraints=sp_constraints, call_name=session_call_names[pname])
                 
-                # Create the for loop that iterates over factory results
-                method_lines.append('{}for {} in {}:'.format(current_indent, pname, source_func_call))
+                # Create the for loop that iterates over factory results.  The factory is driven
+                # through a ResourceFactoryDriver so the teardown of the resource it handed out
+                # runs even when a later factory or a child scope raises.
+                method_lines.append('{}with ResourceFactoryDriver({}) as {}__factory:'.format(current_indent, source_func_call, pname))
+                current_indent = current_indent + indent_space
+                method_lines.append('{}for {} in {}__factory:'.format(current_indent, pname, pname))
                 
                 # Add this parameter to the list of arguments for child scopes
                 child_call_args.append(pname)
@@ -2465,16 +2479,18 @@ class TestSequencer:
                     def scope_package_module(sequencer, session_param):
                         with sequencer.enter_module_scope_context("package.module") as msc:
                             # Module-scoped parameter creation
-                            for module_param in create_module_resource():
+                            with ResourceFactoryDriver(create_module_resource()) as module_param__factory:
+                                for module_param in module_param__factory:
 
-                                # Test execution
-                                test_scope_name = "test_function"
-                                with sequencer.enter_test_setup_context(test_scope_name) as tsetup:
-                                    for test_param in create_test_resource():
-                                        notables = {'test_param': test_param}
-                                        with sequencer.enter_test_scope_context(test_scope_name, notables=notables) as tscope:
-                                            from package.module import test_function
-                                            test_function(session_param, module_param, test_param)
+                                    # Test execution
+                                    test_scope_name = "test_function"
+                                    with sequencer.enter_test_setup_context(test_scope_name) as tsetup:
+                                        with ResourceFactoryDriver(create_test_resource()) as test_param__factory:
+                                            for test_param in test_param__factory:
+                                                notables = {'test_param': test_param}
+                                                with sequencer.enter_test_scope_context(test_scope_name, notables=notables) as tscope:
+                                                    from package.module import test_function
+                                                    test_function(session_param, module_param, test_param)
                         return
 
             See Also:
@@ -2565,8 +2581,9 @@ class TestSequencer:
         #
         # Example generated code:
         #   constraints=constraints_catalog.lookup_constraints('my_constraints')
-        #   for module_param in create_module_resource(constraints=constraints):
-        #       # ... test execution code ...
+        #   with ResourceFactoryDriver(create_module_resource(constraints=constraints)) as module_param__factory:
+        #       for module_param in module_param__factory:
+        #           # ... test execution code ...
         # --------------------------------------------------------------------
         for pname, porigin in resource_parameter_originations.items():
 
@@ -2604,8 +2621,12 @@ class TestSequencer:
             # Generate the factory function call (may include constraints)
             source_func_call = porigin.generate_call(constraints=sp_constraints, call_name=module_call_names[pname])
             
-            # Create the for loop that iterates over factory results
-            method_lines.append('{}for {} in {}:'.format(current_indent, pname, source_func_call))
+            # Create the for loop that iterates over factory results.  The factory is driven
+            # through a ResourceFactoryDriver so the teardown of the resource it handed out
+            # runs even when a later factory or a test setup raises.
+            method_lines.append('{}with ResourceFactoryDriver({}) as {}__factory:'.format(current_indent, source_func_call, pname))
+            current_indent = current_indent + indent_space
+            method_lines.append('{}for {} in {}__factory:'.format(current_indent, pname, pname))
             
             # Add this parameter to the list of arguments for child scopes/tests
             child_call_args.append(pname)
@@ -2734,9 +2755,12 @@ class TestSequencer:
                             else:
                                 ffuncargs.remove('constraints')
 
-                        # Generate the for loop for this parameter
+                        # Generate the for loop for this parameter, driven through a
+                        # ResourceFactoryDriver so its teardown runs when a later step raises
                         ffuncargs_str = " ,".join(ffuncargs)
-                        method_lines.append("{}for {} in {}({}):".format(current_indent, param_name, ffuncname, ffuncargs_str))
+                        method_lines.append("{}with ResourceFactoryDriver({}({})) as {}__factory:".format(current_indent, ffuncname, ffuncargs_str, param_name))
+                        current_indent += indent_space
+                        method_lines.append("{}for {} in {}__factory:".format(current_indent, param_name, param_name))
                         
                         # Track this parameter for the notables dictionary
                         notables_map_names.append(param_name)

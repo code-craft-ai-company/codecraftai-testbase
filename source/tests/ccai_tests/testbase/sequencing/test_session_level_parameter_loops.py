@@ -334,8 +334,15 @@ class SessionParameterForLoopTests(unittest.TestCase):
         
         generated_code = output_buffer.getvalue()
         
-        # Verify for loop is generated with parameter name and factory call
-        expected_loop = "for session_resource in {}():".format(sample_factory_func.__name__)
+        # Verify for loop is generated with parameter name and factory call; the factory call is
+        # wrapped in a ResourceFactoryDriver so its teardown runs when a later step raises
+        expected_driver = "with ResourceFactoryDriver({}()) as session_resource__factory:".format(sample_factory_func.__name__)
+        expected_loop = "for session_resource in session_resource__factory:"
+        self.assertIn(
+            expected_driver,
+            generated_code,
+            "Generated code should drive the factory function through a ResourceFactoryDriver"
+        )
         self.assertIn(
             expected_loop,
             generated_code,

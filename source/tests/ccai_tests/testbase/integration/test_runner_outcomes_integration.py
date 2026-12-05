@@ -1,5 +1,5 @@
 """
-    End-to-end runner outcome tests (Mythos MYT-014, 122, 123, 124, 125, 127, 129, 130, 499,
+    End-to-end runner outcome tests (Mythos MYT-014, 122, 123, 124, 125, 126, 127, 129, 130, 499,
     500, 505, 509, 510, 511, 814, 820).
 
     Each test writes a throw-away test root into a temporary directory and runs the real
@@ -244,6 +244,66 @@ class ResourceInjectionOutcomeTests(RunnerOutcomeHarness):
         code, out = self.run_tests("vtb.tests.cons2")
         self.assertNotIn("NameError", out)
         self.assertEqual(code, 0, out[-3000:])
+
+    def _write_alpha_beta_module(self, relpath: str, originations: str):
+        self._write(relpath, textwrap.dedent("""
+            from typing import Generator
+            from ccai import testbase
+            from ccai.testbase.resourcelifespan import ResourceLifespan
+
+            @testbase.register.resource_factory()
+            def create_alpha(constraints={}) -> Generator[int, None, None]:
+                print("ALPHA SETUP")
+                yield 1
+                print("ALPHA TEARDOWN")
+
+            @testbase.register.resource_factory()
+            def create_beta(constraints={}) -> Generator[int, None, None]:
+                raise RuntimeError("beta setup failed")
+                yield 2
+        """) + textwrap.dedent(originations))
+        return
+
+    def test_outer_resource_teardown_runs_when_inner_factory_fails(self):
+        """MYT-126: teardown of an already-created package resource runs when a later factory raises during setup."""
+        self._write_alpha_beta_module("tests/leak/test_leak.py", """
+            testbase.originate.parameter(create_alpha, identifier="alpha", life_span=ResourceLifespan.Package)
+            testbase.originate.parameter(create_beta, identifier="beta", life_span=ResourceLifespan.Package)
+
+            def test_uses_both(alpha, beta):
+                pass
+        """)
+        code, out = self.run_tests("vtb.tests.leak")
+        self.assertIn("ALPHA SETUP", out)
+        self.assertIn("ALPHA TEARDOWN", out, "alpha was created but its teardown never ran")
+        self.assertNotEqual(code, 0)
+
+    def test_outer_session_resource_teardown_runs_when_inner_factory_fails(self):
+        """MYT-126: teardown of an already-created session resource runs when a later session factory raises."""
+        self._write_alpha_beta_module("tests/leaks/test_leaks.py", """
+            testbase.originate.parameter(create_alpha, identifier="alpha", life_span=ResourceLifespan.Session)
+            testbase.originate.parameter(create_beta, identifier="beta", life_span=ResourceLifespan.Session)
+
+            def test_uses_both(alpha, beta):
+                pass
+        """)
+        code, out = self.run_tests("vtb.tests.leaks")
+        self.assertIn("ALPHA SETUP", out)
+        self.assertIn("ALPHA TEARDOWN", out, "alpha was created but its teardown never ran")
+        self.assertNotEqual(code, 0)
+
+    def test_outer_test_local_resource_teardown_runs_when_inner_factory_fails(self):
+        """MYT-126: teardown of an already-created test-local resource runs when a later test-local factory raises."""
+        self._write_alpha_beta_module("tests/leakt/test_leakt.py", """
+            @testbase.attach.parameter(create_alpha, identifier="alpha")
+            @testbase.attach.parameter(create_beta, identifier="beta")
+            def test_uses_both(alpha, beta):
+                pass
+        """)
+        code, out = self.run_tests("vtb.tests.leakt")
+        self.assertIn("ALPHA SETUP", out)
+        self.assertIn("ALPHA TEARDOWN", out, "alpha was created but its teardown never ran")
+        self.assertNotEqual(code, 0)
 
 
 class SelectionOutcomeTests(RunnerOutcomeHarness):

@@ -577,7 +577,7 @@ class ConstraintsParameterRemovalTests(unittest.TestCase):
         generated_code = output_buffer.getvalue()
         
         self.assertIn(
-            "for param in factory_with_constraints():",
+            "with ResourceFactoryDriver(factory_with_constraints()) as param__factory:",
             generated_code,
             "Factory call should not include constraints argument when no key"
         )
@@ -685,7 +685,7 @@ class MixedConstraintParameterTests(unittest.TestCase):
         generated_code = output_buffer.getvalue()
         
         self.assertIn(
-            "for unconstrained in factory_without_constraints():",
+            "with ResourceFactoryDriver(factory_without_constraints()) as unconstrained__factory:",
             generated_code,
             "Unconstrained parameter should have simple factory call"
         )

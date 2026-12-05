@@ -528,7 +528,15 @@ class TestLocalForLoopTests(unittest.TestCase):
         
         generated_code = output_buffer.getvalue()
         
-        expected_loop = "for test_param in {}():".format(test_local_factory_func.__name__)
+        # The factory call is wrapped in a ResourceFactoryDriver so its teardown runs when a
+        # later step raises
+        expected_driver = "with ResourceFactoryDriver({}()) as test_param__factory:".format(test_local_factory_func.__name__)
+        expected_loop = "for test_param in test_param__factory:"
+        self.assertIn(
+            expected_driver,
+            generated_code,
+            "Generated code should drive the factory function through a ResourceFactoryDriver"
+        )
         self.assertIn(
             expected_loop,
             generated_code,

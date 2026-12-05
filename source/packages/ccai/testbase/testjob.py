@@ -22,7 +22,6 @@ import threading
 import traceback
 
 from ccai.xmodules.xformatting import CommandOutputFormat
-from ccai.xmodules.debugging import debugger_wellknown_breakpoint_entry
 from ccai.xmodules.xlogging.enhancedloggers import EnhancedLogger
 
 from ccai.testbase import environment
@@ -30,6 +29,7 @@ from ccai.testbase.output.outputcontext import IOutputContext, SimpleOutputConte
 from ccai.testbase.output.runmetadata import IRunMetadata, StandaloneRunMetadata
 
 from ccai.testbase.breakpoints import WELLKNOWN_BREAKPOINTS
+from ccai.testbase.debuggingext import debugger_wellknown_breakpoint_entry_with_port
 from ccai.testbase.results.model.buildinfo import BuildInfo
 from ccai.testbase.results.model.jobinfo import JobInfo
 from ccai.testbase.results.model.pipelineinfo import PipelineInfo
@@ -169,7 +169,8 @@ class TestJob(ITestJob):
             debugger_name = environment.get_debugger_name()
             configured_breakpoints = environment.get_debug_breakpoints()
             if debugger_name is not None and configured_breakpoints is not None:
-                debugger_wellknown_breakpoint_entry(debugger_name, WELLKNOWN_BREAKPOINTS.TEST_DISCOVERY, configured_breakpoints)
+                # The *_with_port variant honours --debug-port / --debug-port-range
+                debugger_wellknown_breakpoint_entry_with_port(debugger_name, WELLKNOWN_BREAKPOINTS.TEST_DISCOVERY, configured_breakpoints)
 
             # STEP 1: We discover the tests first so we can build a listing of the
             # Integration and Scope couplings.  We don't want to execute any test code, setup,

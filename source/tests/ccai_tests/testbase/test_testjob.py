@@ -621,5 +621,61 @@ class TestJobTimeoutTests(unittest.TestCase):
         self.assertTrue(job.recorder_finalized, "Recorder should be finalized even on timeout")
 
 
+class _StopAfterBreakpoint(Exception):
+    pass
+
+
+class BreakpointOnlySequencer:
+    """A sequencer stub that ends TestJob.execute() right after the TEST_DISCOVERY breakpoint."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def discover(self, test_module=None):
+        raise _StopAfterBreakpoint()
+
+
+class BreakpointOnlyJob(TestJob):
+
+    def _create_sequencer(self):
+        return BreakpointOnlySequencer()
+
+
+class TestJobDebugPortTests(unittest.TestCase):
+    """MYT-816: the TEST_DISCOVERY breakpoint listens on the port chosen by --debug-port."""
+
+    def test_discovery_breakpoint_listens_on_configured_port(self):
+        import sys
+        import types
+        from unittest.mock import patch
+
+        from ccai.testbase.breakpoints import WELLKNOWN_BREAKPOINTS
+        from ccai.testbase.debugports import set_configured_debug_port, reset_configured_debug_port
+
+        listen_calls = []
+        fake_debugpy = types.ModuleType("debugpy")
+        fake_debugpy.listen = lambda endpoint: listen_calls.append(endpoint)
+        fake_debugpy.wait_for_client = lambda: None
+        fake_debugpy.breakpoint = lambda: None
+
+        job = BreakpointOnlyJob(logger=DummyLogger(), testroot="root")
+
+        set_configured_debug_port(6124)
+        try:
+            with patch.dict(sys.modules, {"debugpy": fake_debugpy}), \
+                 patch("ccai.testbase.debuggingext.in_vscode_debugger", return_value=True), \
+                 patch("ccai.testbase.testjob.environment.get_debugger_name", new=lambda: "debugpy"), \
+                 patch("ccai.testbase.testjob.environment.get_debug_breakpoints", new=lambda: [WELLKNOWN_BREAKPOINTS.TEST_DISCOVERY]):
+                with self.assertRaises(_StopAfterBreakpoint):
+                    job.execute()
+        finally:
+            reset_configured_debug_port()
+
+        self.assertEqual(listen_calls, [("127.0.0.1", 6124)])
+
+
 if __name__ == "__main__":
     unittest.main()

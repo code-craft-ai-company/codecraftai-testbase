@@ -278,7 +278,7 @@ debugpy.breakpoint()
         self.assertIn('import debugpy', content)
         self.assertIn('debugpy.breakpoint()', content)
 
-    @patch('ccai.xmodules.debugging.in_vscode_debugger', return_value=True)
+    @patch('ccai.testbase.debuggingext.in_vscode_debugger', return_value=True)
     @patch('ccai.testbase.sequencing.testsequencer.environment.get_debugger_name', new=lambda: DEBUGGER.DEBUGPY)
     @patch('ccai.testbase.sequencing.testsequencer.environment.get_debug_breakpoints', new=lambda: [WELLKNOWN_BREAKPOINTS.TESTRUN_START])
     def test_generated_code_is_syntactically_correct_debugpy_in_vscode(self, mock_in_vscode):
@@ -325,6 +325,37 @@ debugpy.breakpoint()
             self.fail(f"Breakpoint code has syntax error: {e}")
         
         self.assertTrue(syntax_valid)
+
+    @patch('ccai.testbase.debuggingext.in_vscode_debugger', return_value=True)
+    @patch('ccai.testbase.sequencing.testsequencer.environment.get_debugger_name', new=lambda: DEBUGGER.DEBUGPY)
+    @patch('ccai.testbase.sequencing.testsequencer.environment.get_debug_breakpoints', new=lambda: [WELLKNOWN_BREAKPOINTS.TESTRUN_START])
+    def test_generated_debugpy_code_uses_configured_debug_port(self, mock_in_vscode):
+        """
+        MYT-816: the port chosen by --debug-port / --debug-port-range is the one the generated
+        sequence document listens on (not the hard-coded default 5678).
+        """
+        from ccai.testbase.debugports import set_configured_debug_port, reset_configured_debug_port
+
+        sequencer = TestSequencer(
+            jobtitle="Test Job",
+            root=self.tempdir.name,
+            includes=["*"],
+            excludes=[],
+            metafilters=[]
+        )
+        sequencer._testtree = self._create_minimal_test_tree()
+
+        output_file = os.path.join(self.tempdir.name, "testrun_sequence.py")
+        set_configured_debug_port(6123)
+        try:
+            sequencer.generate_testrun_sequence_document(output_file)
+        finally:
+            reset_configured_debug_port()
+
+        with open(output_file, 'r') as f:
+            content = f.read()
+
+        self.assertIn('debugpy.listen(("127.0.0.1", 6123))', content)
 
     @patch('ccai.testbase.sequencing.testsequencer.environment.get_debugger_name', new=lambda: None)
     @patch('ccai.testbase.sequencing.testsequencer.environment.get_debug_breakpoints', new=lambda: None)

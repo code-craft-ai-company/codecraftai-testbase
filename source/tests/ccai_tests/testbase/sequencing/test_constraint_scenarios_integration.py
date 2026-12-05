@@ -564,7 +564,7 @@ class FactoriesWithoutConstraintsIntegrationTests(unittest.TestCase):
         
         # Verify the factory is called without constraints argument
         self.assertIn(
-            "for constrained_param in factory_with_constraints():",
+            "with ResourceFactoryDriver(factory_with_constraints()) as constrained_param__factory:",
             generated_code,
             "Factory should be called without constraints argument when no key"
         )
@@ -851,7 +851,7 @@ class MixedConstraintScenariosIntegrationTests(unittest.TestCase):
 
         # Verify unconstrained factory is called without constraints
         self.assertIn(
-            "for unconstrained_param in factory_without_constraints():",
+            "with ResourceFactoryDriver(factory_without_constraints()) as unconstrained_param__factory:",
             generated_code,
             "Unconstrained factory should be called without constraints"
         )

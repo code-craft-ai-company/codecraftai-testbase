@@ -829,5 +829,107 @@ class DiagnosticStreamQueueDeliveryTests(unittest.TestCase):
         self.assertEqual(handler.sent, [event])
 
 
+class ScriptedSendHandler:
+    """
+        A handler whose send() plays back a script: an exception instance is raised, anything else is returned.
+    """
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.attempts = 0
+
+    def is_connected(self):
+        return True
+
+    def send(self, event):
+        self.attempts += 1
+        step = self.script.pop(0) if self.script else True
+        if isinstance(step, BaseException):
+            raise step
+        return step
+
+
+class DiagnosticStreamRetryPolicyTests(unittest.TestCase):
+    """
+        D31 (MYT-879 follow-up): how many times a send is retried, the delay between attempts and which
+        exceptions are retried come from the DiagnosticStreamConfig; the defaults reproduce the released
+        behaviour and anything outside ``retry_exceptions`` propagates.
+    """
+
+    def setUp(self):
+        self._saved = (DiagnosticStreamManager._handler, DiagnosticStreamManager._config)
+        self.event = DiagnosticStreamEvent(label="prerun", integration_name="it", level=1, data={})
+
+    def tearDown(self):
+        DiagnosticStreamManager._handler, DiagnosticStreamManager._config = self._saved
+
+    def _send(self, handler, **config):
+        DiagnosticStreamManager._handler = handler
+        DiagnosticStreamManager._config = DiagnosticStreamConfig(enabled=True, **config)
+        return DiagnosticStreamManager._send_with_retry(self.event)
+
+    def test_default_policy_matches_released_behaviour(self):
+        config = DiagnosticStreamConfig()
+        self.assertEqual((config.retry_count, config.retry_delay, config.retry_exceptions), (3, 1.0, (Exception,)))
+
+    def test_default_retries_any_exception_then_succeeds(self):
+        handler = ScriptedSendHandler([ConnectionError("down"), ValueError("bad frame"), True])
+        with self.assertLogs("ccai.testbase.diagnostic_streaming", level="WARNING"):
+            sent = self._send(handler, retry_delay=0)
+        self.assertTrue(sent)
+        self.assertEqual(handler.attempts, 3)
+
+    def test_default_gives_up_after_retry_count(self):
+        handler = ScriptedSendHandler([OSError("down")] * 10)
+        with self.assertLogs("ccai.testbase.diagnostic_streaming", level="WARNING"):
+            sent = self._send(handler, retry_delay=0)
+        self.assertFalse(sent)
+        self.assertEqual(handler.attempts, 4)
+
+    def test_narrowed_exceptions_let_others_propagate(self):
+        handler = ScriptedSendHandler([ValueError("bad frame"), True])
+        with self.assertRaises(ValueError):
+            self._send(handler, retry_delay=0, retry_exceptions=(ConnectionError,))
+        self.assertEqual(handler.attempts, 1)
+
+    def test_narrowed_exceptions_still_retry_listed_types(self):
+        handler = ScriptedSendHandler([ConnectionResetError("reset"), True])
+        with self.assertLogs("ccai.testbase.diagnostic_streaming", level="WARNING"):
+            sent = self._send(handler, retry_delay=0, retry_exceptions=(ConnectionError,))
+        self.assertTrue(sent)
+        self.assertEqual(handler.attempts, 2)
+
+    def test_no_retry_exceptions_propagates_the_first_failure(self):
+        handler = ScriptedSendHandler([ConnectionError("down"), True])
+        with self.assertRaises(ConnectionError):
+            self._send(handler, retry_delay=0, retry_exceptions=())
+        self.assertEqual(handler.attempts, 1)
+
+    def test_narrowed_retry_count_makes_one_attempt(self):
+        handler = ScriptedSendHandler([False, True])
+        sent = self._send(handler, retry_count=0, retry_delay=0)
+        self.assertFalse(sent)
+        self.assertEqual(handler.attempts, 1)
+
+    def test_widened_retry_count_and_delay(self):
+        handler = ScriptedSendHandler([False] * 5 + [True])
+        started = time.monotonic()
+        sent = self._send(handler, retry_count=5, retry_delay=0.02)
+        elapsed = time.monotonic() - started
+        self.assertTrue(sent)
+        self.assertEqual(handler.attempts, 6)
+        self.assertGreaterEqual(elapsed, 0.09)
+
+    def test_retry_exceptions_are_validated(self):
+        from ccai.errors.exceptions import ConfigurationError, SemanticError
+        for bad in (("ConnectionError",), (BaseException,), (SemanticError,), (ConfigurationError,)):
+            with self.subTest(bad=bad), self.assertRaises(SemanticError):
+                DiagnosticStreamConfig(retry_exceptions=bad)
+
+    def test_retry_exceptions_listed_in_to_dict(self):
+        config = DiagnosticStreamConfig(retry_exceptions=(ConnectionError, TimeoutError))
+        self.assertEqual(config.to_dict()["retry_exceptions"], ["ConnectionError", "TimeoutError"])
+
+
 if __name__ == "__main__":
     unittest.main()

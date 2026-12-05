@@ -57,7 +57,7 @@ See Also:
 """
 
 
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Iterable, Optional, Tuple, Type
 from abc import ABC, abstractmethod
 from enum import Enum
 
@@ -68,6 +68,8 @@ import queue
 import threading
 import time
 
+from ccai.errors.exceptions import ConfigurationError, SemanticError
+
 
 __author__ = "Myron Walker"
 __copyright__ = "Copyright 2025, Code Craft AI LLC"
@@ -76,6 +78,10 @@ __credits__ = []
 
 # Module-level logger
 logger = logging.getLogger(__name__)
+
+# The send failures retried by default: any ``Exception`` a handler's send() raises.  ``ConfigurationError`` and
+# ``SemanticError`` derive from ``BaseException`` and are never retried.
+DEFAULT_RETRY_EXCEPTIONS: Tuple[Type[BaseException], ...] = (Exception,)
 
 
 class DiagnosticStreamProtocol(Enum):
@@ -905,6 +911,8 @@ class DiagnosticStreamConfig:
         timeout (int): Connection/request timeout in seconds.
         retry_count (int): Number of retry attempts on failure.
         retry_delay (float): Delay between retries in seconds.
+        retry_exceptions (Tuple[Type[BaseException], ...]): Exception types a failed send may be retried for;
+            any other exception propagates.
         async_mode (bool): Whether to stream asynchronously.
         buffer_size (int): Size of the async buffer.
         callback (Callable): Callback function for CALLBACK protocol.
@@ -961,7 +969,8 @@ class DiagnosticStreamConfig:
         async_mode: bool = False,
         buffer_size: int = 100,
         callback: Optional[Callable[[DiagnosticStreamEvent], None]] = None,
-        error_callback: Optional[Callable[[DiagnosticStreamEvent, Exception], None]] = None
+        error_callback: Optional[Callable[[DiagnosticStreamEvent, Exception], None]] = None,
+        retry_exceptions: Iterable[Type[BaseException]] = DEFAULT_RETRY_EXCEPTIONS
     ):
         """
         Initialize the streaming configuration.
@@ -979,7 +988,22 @@ class DiagnosticStreamConfig:
         :param buffer_size: Size of the async buffer. Default is 100.
         :param callback: Callback function for CALLBACK protocol.
         :param error_callback: Error callback for CALLBACK protocol.
+        :param retry_exceptions: Exception types that a failed send is retried for (up to ``retry_count``
+                                 times, ``retry_delay`` seconds apart). Any other exception a handler's send()
+                                 raises propagates. Default is ``(Exception,)``; ``()`` retries only sends that
+                                 return ``False``.
+
+        :raises SemanticError: If ``retry_exceptions`` holds something other than exception types, or names
+                               ``ConfigurationError`` or ``SemanticError``, which are never handled.
         """
+        retry_exceptions = tuple(retry_exceptions)
+        for exc_type in retry_exceptions:
+            if not isinstance(exc_type, type) or not issubclass(exc_type, BaseException):
+                raise SemanticError(f"DiagnosticStreamConfig: 'retry_exceptions' must hold exception types, got {exc_type!r}")
+            if issubclass(ConfigurationError, exc_type) or issubclass(SemanticError, exc_type):
+                raise SemanticError(f"DiagnosticStreamConfig: 'retry_exceptions' may not cover ConfigurationError or "
+                                    f"SemanticError, got {exc_type.__name__}")
+
         self.enabled = enabled
         self.protocol = protocol
         self.endpoint = endpoint
@@ -989,6 +1013,7 @@ class DiagnosticStreamConfig:
         self.timeout = timeout
         self.retry_count = retry_count
         self.retry_delay = retry_delay
+        self.retry_exceptions = retry_exceptions
         self.async_mode = async_mode
         self.buffer_size = buffer_size
         self.callback = callback
@@ -1012,6 +1037,7 @@ class DiagnosticStreamConfig:
             "timeout": self.timeout,
             "retry_count": self.retry_count,
             "retry_delay": self.retry_delay,
+            "retry_exceptions": [exc_type.__name__ for exc_type in self.retry_exceptions],
             "async_mode": self.async_mode,
             "buffer_size": self.buffer_size,
             "callback": "configured" if self.callback else None,
@@ -1291,7 +1317,9 @@ class DiagnosticStreamManager:
     @classmethod
     def _send_with_retry(cls, event: DiagnosticStreamEvent) -> bool:
         """
-        Send an event with retry logic.
+        Send an event with retry logic.  How many times a failed send is retried, how long to wait between
+        attempts and which exceptions are retried come from the configuration (``retry_count``,
+        ``retry_delay``, ``retry_exceptions``); an exception outside ``retry_exceptions`` propagates.
 
         :param event: The event to send.
 
@@ -1302,12 +1330,13 @@ class DiagnosticStreamManager:
 
         retry_count = cls._config.retry_count
         retry_delay = cls._config.retry_delay
+        retry_exceptions = cls._config.retry_exceptions
 
         for attempt in range(retry_count + 1):
             try:
                 if cls._handler.send(event):
                     return True
-            except Exception as e:
+            except retry_exceptions as e:
                 logger.warning(f"Send attempt {attempt + 1} failed: {e}")
 
             if attempt < retry_count:

@@ -62,8 +62,11 @@ class ResultNode:
         self._errors = []
         self._failures = []
         self._warnings = []
-        
+
         self._docstr = None
+
+        # Set by mark_cancelled.  finalize keeps a CANCELLED code only when it was recorded this way.
+        self._cancelled = False
         return
 
     @property
@@ -170,6 +173,10 @@ class ResultNode:
         """
             Finalizes the :class:`ResultCode` code for this result node based on whether
             there were any errors or failures added to the node.
+
+            Order: FAILED if there are failures, else ERRORED if there are errors, else a
+            SKIPPED code or a cancellation recorded with :meth:`mark_cancelled` is kept, else
+            UNSET or PASSED becomes PASSED, else UNKOWN.
         """
         self._stop = datetime.now()
 
@@ -181,16 +188,30 @@ class ResultNode:
             # A skip is set by mark_skip before finalize runs. Overwriting it
             # here dropped the result out of every tally: not passed, not
             # skipped, just absent from a total that still counted it.
-            #
-            # CANCELLED is deliberately NOT preserved here. It finalizes to
-            # UNKOWN, which ResultNodeFinalizeTests asserts; whether that is
-            # intended is a separate question from this one.
+            pass
+        elif self._result_code == ResultCode.CANCELLED and self._cancelled:
+            # A cancellation recorded with mark_cancelled is kept, like a skip.  A
+            # CANCELLED code that was only passed to the constructor still finalizes
+            # to UNKOWN (spec results Requirement 5.5, ResultNodeFinalizeTests).
             pass
         elif self._result_code == ResultCode.UNSET or self._result_code == ResultCode.PASSED:
             self._result_code = ResultCode.PASSED
         else:
             self._result_code = ResultCode.UNKOWN
 
+        return
+
+    def mark_cancelled(self):
+        """
+            Marks this result with a :class:`ResultCode` of ResultCode.CANCELLED, for a task or test
+            that was stopped before it finished.
+
+            :meth:`finalize` keeps the CANCELLED code unless failures or errors were added to the
+            result: a failure or an error is the more serious outcome, as it is for a skip.  A later
+            call to :meth:`mark_passed` replaces the cancellation.
+        """
+        self._cancelled = True
+        self._result_code = ResultCode.CANCELLED
         return
 
     def mark_passed(self):

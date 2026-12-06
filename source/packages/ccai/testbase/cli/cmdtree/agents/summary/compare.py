@@ -95,7 +95,8 @@ def command_agents_summary_compare(baseline: str, current: str):
     baseline_detail = baseline_data.get("detail") or {}
     current_detail = current_data.get("detail") or {}
 
-    counter_fields = ("passed", "failed", "errors", "skipped", "total")
+    # A summary written before 1.6.0 has no "cancelled" count; it reads as 0.
+    counter_fields = ("passed", "failed", "errors", "skipped", "cancelled", "total")
     lines.append(format_section("delta"))
     for field in counter_fields:
         bval = baseline_detail.get(field, 0)

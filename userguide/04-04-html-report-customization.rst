@@ -445,6 +445,7 @@ High-level test run summary with metrics and status.
            "errors": 1,
            "failed": 2,
            "skipped": 5,
+           "cancelled": 0,
            "passed": 92,
            "total": 100
        }
@@ -485,7 +486,9 @@ Field descriptions:
      - Build information (branch, build number, flavor)
    * - ``detail``
      - object
-     - Result counts (errors, failed, skipped, passed, total)
+     - Result counts (errors, failed, skipped, cancelled, passed, total). ``cancelled`` was added in
+       1.6.0; a reader of an older summary should treat a missing ``cancelled`` as 0. Cancelled tests do
+       not change ``result``, which is ``FAILED`` only when there are errors or failures.
 
 testrun_results_stream.jsos
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~

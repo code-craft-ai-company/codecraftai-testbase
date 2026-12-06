@@ -271,6 +271,8 @@ class XmlResultRecorder(ResultRecorder):
                     self._failure_count += 1
                 elif result_code == ResultCode.SKIPPED:
                     self._skip_count += 1
+                elif result_code == ResultCode.CANCELLED:
+                    self._cancelled_count += 1
                 else:
                     self._unknown_count += 1
         finally:

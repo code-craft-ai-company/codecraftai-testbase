@@ -70,7 +70,9 @@ SUMMARY_CSV_HEADERS = [
     "job_id",
     "job_name",
     "job_type",
-    "job_owner"
+    "job_owner",
+    # Added in 1.6.0; appended last so the positions of the earlier columns do not move.
+    "cancelled"
 ]
 
 
@@ -272,6 +274,8 @@ class CsvResultRecorder(ResultRecorder):
                     self._failure_count += 1
                 elif result_code == ResultCode.SKIPPED:
                     self._skip_count += 1
+                elif result_code == ResultCode.CANCELLED:
+                    self._cancelled_count += 1
                 else:
                     self._unknown_count += 1
         finally:
@@ -331,7 +335,8 @@ class CsvResultRecorder(ResultRecorder):
                     _value_to_csv_str(job.get("id", "")),
                     _value_to_csv_str(job.get("name", "")),
                     _value_to_csv_str(job.get("type", "")),
-                    _value_to_csv_str(job.get("owner", ""))
+                    _value_to_csv_str(job.get("owner", "")),
+                    _value_to_csv_str(detail.get("cancelled", 0))
                 ]
                 
                 writer.writerow(row)

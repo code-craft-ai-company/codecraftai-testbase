@@ -203,9 +203,16 @@ The ``ProgressCode`` enumeration defines the available task states:
 | ``Completed`` | Task finished successfully (removed from tracker)|
 | ``Failed``    | Task failed due to assertion failure             |
 | ``Errored``   | Task failed due to unexpected exception          |
+| ``Cancelled`` | Task was stopped before it finished              |
 +---------------+--------------------------------------------------+
 
 When a task reports ``Completed`` status, it is automatically removed from the ``running_tasks`` dictionary in the recorder.
+``Errored``, ``Failed`` and ``Cancelled`` tasks stay in it with their status.
+
+The result of a cancelled task is recorded with ``ResultNode.mark_cancelled()``. ``finalize()`` keeps
+``ResultCode.CANCELLED`` unless failures or errors were added to the result, and ``verify_tasking_results``
+raises ``TaskingGroupRuntimeError`` for a cancelled tasking. ``TaskingResult.from_dict()`` rebuilds a tasking
+result from its ``as_dict()`` form, for example after it was sent between processes as JSON.
 
 
 Progress Types

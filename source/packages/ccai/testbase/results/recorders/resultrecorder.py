@@ -245,6 +245,7 @@ class ResultRecorder:
         self._failure_count = 0
         self._pass_count = 0
         self._skip_count = 0
+        self._cancelled_count = 0
         self._unknown_count = 0
 
         self._total_count = 0
@@ -826,6 +827,8 @@ class ResultRecorder:
             Result Determination:
                 - If error_count > 0 OR failure_count > 0: result = "FAILED"
                 - Otherwise: result = "PASSED"
+                - Skipped and cancelled tests do not change the result; they are
+                  reported in the 'skipped' and 'cancelled' detail counts.
 
             Example::
 
@@ -868,6 +871,7 @@ class ResultRecorder:
                 "errors": self._error_count,
                 "failed": self._failure_count,
                 "skipped": self._skip_count,
+                "cancelled": self._cancelled_count,
                 "passed": self._pass_count,
                 "total": self._total_count
             }
@@ -971,6 +975,7 @@ class ResultRecorder:
             "       Errors: {}".format(self._error_count),
             "       Failed: {}".format(self._failure_count),
             "      Skipped: {}".format(self._skip_count),
+            "    Cancelled: {}".format(self._cancelled_count),
             "       Passed: {}".format(self._pass_count),
             "        Total: {}".format(self._total_count),
             " ========================================== ",
@@ -1277,6 +1282,7 @@ class ResultRecorder:
                 - errored_count: Number of descendants with Errored status
                 - failed_count: Number of descendants with Failed status
                 - paused_count: Number of descendants with Paused status
+                - cancelled_count: Number of descendants with Cancelled status
                 - completion_percentage: Percentage of completed descendants
                 - aggregate_status: Overall status based on child statuses
 

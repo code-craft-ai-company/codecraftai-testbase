@@ -62,6 +62,8 @@ def command_agents_summary_extract(summary_file: str):
         lines.append(format_kv("failed", detail.get("failed", 0), indent=2))
         lines.append(format_kv("errors", detail.get("errors", 0), indent=2))
         lines.append(format_kv("skipped", detail.get("skipped", 0), indent=2))
+        # A summary written before 1.6.0 has no "cancelled" count; it reads as 0.
+        lines.append(format_kv("cancelled", detail.get("cancelled", 0), indent=2))
         lines.append(format_kv("total", detail.get("total", 0), indent=2))
 
     # Job metadata (omit unset fields)

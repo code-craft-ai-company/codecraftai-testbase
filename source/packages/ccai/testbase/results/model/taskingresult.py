@@ -14,7 +14,7 @@ __credits__ = []
 
 
 
-from typing import Any, List, Optional, Protocol
+from typing import Any, Dict, List, Optional, Protocol
 
 import collections
 import os
@@ -26,11 +26,14 @@ from ccai.errors.exceptions import (
     TaskingGroupRuntimeError
 )
 from ccai.errors.xtraceback import (
+    OriginDetail,
+    TraceDetail,
+    TracebackDetail,
     format_traceback_detail
 )
 
 
-from ccai.xmodules.xdatetime import format_datetime_with_fractional
+from ccai.xmodules.xdatetime import format_datetime_with_fractional, parse_datetime
 from ccai.xmodules.xformatting import indent_lines_list
 
 from ccai.testbase.results.model.resultcode import ResultCode
@@ -141,12 +144,91 @@ class TaskingResult(ResultNode):
             rninfo["detail"] = detail
 
         return rninfo
-    
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "TaskingResult":
+        """
+            Rebuilds a tasking result from the dictionary created by :meth:`as_dict` (or from that
+            dictionary after a JSON round trip).  The result code, the start and stop times, the return
+            value, the errors, failures and warnings and the documentation are restored.  A CANCELLED
+            result is restored as a cancellation, so finalizing it again keeps CANCELLED.
+
+            A return value that was serialized with its own ``as_dict`` comes back as that dictionary.
+
+            :param data: The result dictionary.
+
+            :returns: The rebuilt :class:`TaskingResult`.
+
+            :raises KeyError: When a required key ('instance', 'name', 'parent', 'worker', 'result',
+                              'start') is missing.
+            :raises ValueError: When 'result' does not name a :class:`ResultCode` member, for example
+                                one written by a newer version of this package.
+        """
+        result_name = data["result"]
+        if result_name not in ResultCode.__members__:
+            errmsg_lines = [
+                "The tasking result has an unknown result code.",
+                "    RESULT: {!r}".format(result_name),
+                "    KNOWN: {}".format(", ".join(ResultCode.__members__))
+            ]
+            errmsg = os.linesep.join(errmsg_lines)
+            raise ValueError(errmsg)
+
+        result_code = ResultCode[result_name]
+
+        rtnval = cls(data["instance"], data["name"], data["parent"], data["worker"],
+                     result_code=result_code, prefix=data.get("prefix", "tasking"))
+
+        if result_code == ResultCode.CANCELLED:
+            rtnval.mark_cancelled()
+
+        rtnval._start = parse_datetime(data["start"])
+        if data.get("stop"):
+            rtnval._stop = parse_datetime(data["stop"])
+
+        rtnval.add_return_value(data.get("rvalue"))
+
+        detail = data.get("detail", {})
+
+        for edata in detail.get("errors", []):
+            rtnval.add_error(_traceback_detail_from_dict(edata))
+
+        for fdata in detail.get("failures", []):
+            rtnval.add_failure(_traceback_detail_from_dict(fdata))
+
+        for warn_lines in detail.get("warnings", []):
+            rtnval.add_warning(warn_lines)
+
+        if "documentation" in detail:
+            rtnval.set_documentation(detail["documentation"])
+
+        return rtnval
+
     def format_result(self) -> List[str]:
 
         fmt_lines = default_tasking_result_formatter(self)
 
         return fmt_lines
+
+
+def _traceback_detail_from_dict(data: Dict[str, Any]) -> TracebackDetail:
+    """
+        Rebuilds a :class:`TracebackDetail` from the dictionary created by ``dataclasses.asdict``.
+
+        :param data: The traceback detail dictionary.
+
+        :returns: The rebuilt :class:`TracebackDetail`.
+    """
+    traces = []
+    for tdata in data.get("traces", []):
+        origin_data = tdata["origin"]
+        origin = OriginDetail(origin_data["file"], origin_data["lineno"], origin_data["scope"])
+        trace = TraceDetail(origin, tdata["call"], tdata["code"], tdata.get("context"))
+        traces.append(trace)
+
+    rtnval = TracebackDetail(data["extype"], data["exargs"], traces)
+
+    return rtnval
 
 
 class TaskingResultFormatter(Protocol):

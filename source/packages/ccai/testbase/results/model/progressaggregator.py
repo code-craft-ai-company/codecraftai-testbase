@@ -327,6 +327,7 @@ class ProgressAggregator:
             - errored_count: Number of descendants with Errored status
             - failed_count: Number of descendants with Failed status
             - paused_count: Number of descendants with Paused status
+            - cancelled_count: Number of descendants with Cancelled status
             - completion_percentage: Percentage of completed descendants
             - aggregate_status: Overall status based on child statuses
 
@@ -351,7 +352,8 @@ class ProgressAggregator:
                 ProgressCode.NotStarted: 0,
                 ProgressCode.Errored: 0,
                 ProgressCode.Failed: 0,
-                ProgressCode.Paused: 0
+                ProgressCode.Paused: 0,
+                ProgressCode.Cancelled: 0
             }
 
             total_children = self._count_descendants_unlocked(progress_id, status_counts)
@@ -374,6 +376,7 @@ class ProgressAggregator:
                 "errored_count": status_counts[ProgressCode.Errored],
                 "failed_count": status_counts[ProgressCode.Failed],
                 "paused_count": status_counts[ProgressCode.Paused],
+                "cancelled_count": status_counts[ProgressCode.Cancelled],
                 "completion_percentage": completion_percentage,
                 "aggregate_status": aggregate_status.name
             }
@@ -417,11 +420,12 @@ class ProgressAggregator:
             Status determination priority:
             1. If any child has Errored status -> Errored
             2. If any child has Failed status -> Failed
-            3. If any child has Running status -> Running
-            4. If any child has Paused status -> Paused
-            5. If all children are Completed -> Completed
-            6. If any child has NotStarted status -> NotStarted
-            7. Default -> Running
+            3. If any child has Cancelled status -> Cancelled
+            4. If any child has Running status -> Running
+            5. If any child has Paused status -> Paused
+            6. If all children are Completed -> Completed
+            7. If any child has NotStarted status -> NotStarted
+            8. Default -> Running
 
             :param status_counts: Dictionary of status counts.
             :param total_children: Total number of children.
@@ -438,6 +442,11 @@ class ProgressAggregator:
 
         if status_counts[ProgressCode.Failed] > 0:
             return ProgressCode.Failed
+
+        # A cancelled child is a terminal outcome that is not a success, like Errored and Failed,
+        # so it outranks children that are still running.
+        if status_counts[ProgressCode.Cancelled] > 0:
+            return ProgressCode.Cancelled
 
         if status_counts[ProgressCode.Running] > 0:
             return ProgressCode.Running

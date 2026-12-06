@@ -23,7 +23,7 @@ The Result Recording and Reporting system is responsible for capturing, persisti
 - **RenderInfo**: A dataclass containing output file paths and rendering configuration
 - **ForwardingInfo**: A dataclass containing progress forwarding configuration (interval, url, headers)
 - **ProgressInfo**: A dataclass representing a single progress update event with status and position
-- **ProgressCode**: An enumeration of task progress states (Completed, Errored, Failed, NotStarted, Paused, Running)
+- **ProgressCode**: An enumeration of task progress states (Completed, Errored, Failed, NotStarted, Paused, Running, Cancelled)
 - **ProgressType**: An enumeration of progress tracking modes (NumericRange, Sequential, TimeSpan)
 - **ProgressConcentratorServer**: An HTTP server that receives and concentrates progress callbacks from remote tasks
 - **TracebackDetail**: A structured representation of exception traceback information
@@ -101,7 +101,9 @@ The Result Recording and Reporting system is responsible for capturing, persisti
 2. WHEN finalize is called and failures list is not empty, THE System SHALL set result_code to FAILED
 3. WHEN finalize is called and errors list is not empty (but no failures), THE System SHALL set result_code to ERRORED
 4. WHEN finalize is called with no errors or failures and result_code is UNSET or PASSED, THE System SHALL set result_code to PASSED
-5. WHEN finalize is called with no errors or failures and result_code is neither UNSET nor PASSED, THE System SHALL set result_code to UNKNOWN
+5. WHEN finalize is called with no errors or failures and result_code is neither UNSET nor PASSED (and criteria 6 and 7 do not apply), THE System SHALL set result_code to UNKNOWN
+6. WHEN finalize is called with no errors or failures and result_code is SKIPPED, THE System SHALL keep SKIPPED
+7. THE ResultNode class SHALL provide a mark_cancelled method that sets result_code to CANCELLED; WHEN finalize is called with no errors or failures after mark_cancelled, THE System SHALL keep CANCELLED
 
 ### Requirement 6: ResultNode Serialization
 
@@ -289,6 +291,7 @@ The Result Recording and Reporting system is responsible for capturing, persisti
 5. THE ProgressCode enumeration SHALL define Paused for suspended tasks
 6. THE ProgressCode enumeration SHALL define Running for active tasks
 7. THE ProgressCode enumeration SHALL be a string-based Enum
+8. THE ProgressCode enumeration SHALL define Cancelled for tasks stopped before they finished
 
 ### Requirement 21: Progress Type Enumeration
 
@@ -361,7 +364,7 @@ The Result Recording and Reporting system is responsible for capturing, persisti
 
 1. THE finalize method SHALL set the finalized flag to True
 2. THE finalize method SHALL set the stop timestamp to datetime.now()
-3. THE finalize method SHALL update the summary with stop time and detail counts
+3. THE finalize method SHALL update the summary with stop time and detail counts (errors, failed, skipped, cancelled, passed, total); cancelled counts do not affect the summary result
 4. THE finalize method SHALL set summary result to "FAILED" if error_count or failure_count is greater than zero
 5. THE finalize method SHALL set summary result to "PASSED" if no errors or failures
 6. THE finalize method SHALL close the stream results file
@@ -473,6 +476,7 @@ The Result Recording and Reporting system is responsible for capturing, persisti
 7. WHEN the result code is FAILED, THE System SHALL increment failure_count
 8. WHEN the result code is SKIPPED, THE System SHALL increment skip_count
 9. WHEN the result code is other, THE System SHALL increment unknown_count
+10. WHEN the result code is CANCELLED, THE System SHALL increment cancelled_count (not unknown_count)
 10. THE record method SHALL be thread-safe using the lock
 11. THE record method SHALL call catalog_output_directory after writing
 
